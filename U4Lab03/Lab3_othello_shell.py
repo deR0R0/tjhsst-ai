@@ -114,7 +114,7 @@ class Best_AI_bot:
         # call minimax
         for move, flipped in self.find_moves(board, color).items():
             new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
-            val = self.minimax(new_board, self.opposite_color[color], 4, new_hash)
+            val = -self.negamax(new_board, self.opposite_color[color], 4, new_hash)
             if val > curr_max_value:
                 curr_max_move = move
                 curr_max_value = val
@@ -143,7 +143,7 @@ class Best_AI_bot:
 
         return h
 
-    def minimax(self, board, color, search_depth, board_hash):
+    def negamax(self, board, color, search_depth, board_hash):
         # returns best "value"
 
         # return hashed already
@@ -154,37 +154,30 @@ class Best_AI_bot:
 
         # no more moves for me
         if self.stones_left(board) == 0:
-            return self.score(board, color) if color == self.me else self.score(board, self.opposite_color[color])
+            return self.score(board, color)
 
         moves = self.find_moves(board, color)
 
         if len(moves) == 0:
             opp_moves = self.find_moves(board, self.opposite_color[color])
             if len(opp_moves) == 0:
-                return self.score(board, color) if color == self.me else self.score(board, self.opposite_color[color])
+                return self.score(board, color)
             # if current player has no moves, call minimax for opponent
             new_hash = board_hash ^ self.player_to_move
-            return self.minimax(board, self.opposite_color[color], search_depth-1, new_hash)
+            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash)
 
         if search_depth <= 0:
-            val = self.evaluate(board, color, moves) if color == self.me else self.evaluate(board, self.opposite_color[color], moves)
+            val = self.evaluate(board, color, moves)
             self.lookup[board_hash] = (0, val)
             return val
 
-        # actual algo
-        if self.me == color: # if it is us, we are maximizing
-            value = -999999
-            for move, flipped in moves.items():
-                # make the move
-                resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
-                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
-                value = max(value, new_eval)
-        else: # opponents move
-            value = 999999
-            for move, flipped in moves.items():
-                resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
-                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
-                value = min(value, new_eval) 
+        # actual algo - maximizing all the time
+        value = -999999
+        for move, flipped in moves.items():
+            # make the move
+            resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
+            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
+            value = max(value, new_eval)
         self.lookup[board_hash] = (search_depth, value)
         return value
 
