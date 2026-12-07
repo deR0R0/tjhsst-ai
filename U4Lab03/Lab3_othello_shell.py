@@ -3,7 +3,6 @@
 
 """
 plans:
-- "cache" or lookup table the minimax
 - implement and actual eval function
 """
 
@@ -110,25 +109,18 @@ class Best_AI_bot:
         hashed_board = self.hash_board(board, color)
 
         curr_max_move = None
-        curr_max_value = -99999
+        curr_max_value = float('-inf')
         # call minimax
+        alpha, beta = float('-inf'), float('inf')
         for move, flipped in self.find_moves(board, color).items():
             new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
-            val = -self.negamax(new_board, self.opposite_color[color], 4, new_hash)
+            val = -self.negamax(new_board, self.opposite_color[color], 6, new_hash, -beta, -alpha)
             if val > curr_max_value:
                 curr_max_move = move
                 curr_max_value = val
+                alpha = val
 
         return curr_max_move, 0
-
-    """
-    implmement later?
-
-    def negamax(self, board, color, search_depth):
-        # returns best "value"
-        return 1
-
-    """
 
     def hash_board(self, board, color):
         h = 0
@@ -143,14 +135,23 @@ class Best_AI_bot:
 
         return h
 
-    def negamax(self, board, color, search_depth, board_hash):
+    def negamax(self, board, color, search_depth, board_hash, alpha, beta):
         # returns best "value"
 
+        old_alpha = alpha
         # return hashed already
         if board_hash in self.lookup:
-            cached_depth, cached_val = self.lookup[board_hash]
+            cached_depth, cached_val, flag = self.lookup[board_hash]
             if cached_depth >= search_depth:
-                return cached_val
+                match flag:
+                    case "EXACT":
+                        return cached_val
+                    case "LOWER":
+                        alpha = max(alpha, cached_val)
+                    case "HIGHER":
+                        beta = min(beta, cached_val)
+                if alpha >= beta:
+                    return cached_val
 
         # no more moves for me
         if self.stones_left(board) == 0:
@@ -164,26 +165,32 @@ class Best_AI_bot:
                 return self.score(board, color)
             # if current player has no moves, call minimax for opponent
             new_hash = board_hash ^ self.player_to_move
-            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash)
+            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
 
         if search_depth <= 0:
             val = self.evaluate(board, color, moves)
-            self.lookup[board_hash] = (0, val)
+            #self.lookup[board_hash] = (0, val)
             return val
 
         # actual algo - maximizing all the time
-        value = -999999
+        value = float("-inf")
         for move, flipped in moves.items():
             # make the move
             resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
-            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
+            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
             value = max(value, new_eval)
-        self.lookup[board_hash] = (search_depth, value)
+            if value >= alpha:
+                alpha = value
+            if alpha >= beta:
+                break
+        if value <= old_alpha:
+            flag = "UPPER",
+        elif value >= beta:
+            flag = "LOWER"
+        else:
+            flag = "EXACT"
+        self.lookup[board_hash] = (search_depth, value, flag)
         return value
-
-    def alphabeta(self, board, color, search_depth, alpha, beta):
-        # returns best "value" while also pruning
-        pass
 
     def stones_left(self, board):
         # returns number of stones that can still be placed (empty spots)
