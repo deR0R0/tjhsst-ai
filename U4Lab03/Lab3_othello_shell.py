@@ -112,8 +112,8 @@ class Best_AI_bot:
         curr_max_move = None
         curr_max_value = -99999
         # call minimax
-        for move in self.find_moves(board, color):
-            new_board, new_hash = self.make_move(board, color, move, self.find_flipped(board, move[0], move[1], color), hashed_board)
+        for move, flipped in self.find_moves(board, color).items():
+            new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
             val = self.minimax(new_board, self.opposite_color[color], 4, new_hash)
             if val > curr_max_value:
                 curr_max_move = move
@@ -127,9 +127,7 @@ class Best_AI_bot:
     def negamax(self, board, color, search_depth):
         # returns best "value"
         return 1
-    def make_key(self, board, color):
-        # hashes the board
-        return 1
+
     """
 
     def hash_board(self, board, color):
@@ -176,16 +174,14 @@ class Best_AI_bot:
         # actual algo
         if self.me == color: # if it is us, we are maximizing
             value = -999999
-            for move in moves:
+            for move, flipped in moves.items():
                 # make the move
-                flipped = self.find_flipped(board, move[0], move[1], color)
                 resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
                 new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
                 value = max(value, new_eval)
         else: # opponents move
             value = 999999
-            for move in moves:
-                flipped = self.find_flipped(board, move[0], move[1], color)
+            for move, flipped in moves.items():
                 resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
                 new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
                 value = min(value, new_eval) 
@@ -251,16 +247,16 @@ class Best_AI_bot:
                     opp_moves += 1
         return me_moves-opp_moves
 
-    def find_moves(self, board, color):
+    def find_moves(self, board, color) -> dict:
         # finds all possible moves
-        moves = set()
+        moves = {}
         for x in range(len(board)):
             for y in range(len(board[0])):
                 if board[x][y] != ".":
                     continue
                 flipped = self.find_flipped(board, x, y, color)
                 if flipped:
-                    moves.add((x, y))
+                    moves[(x,y)] = flipped
         return moves
 
     def find_flipped(self, board, x, y, color):
