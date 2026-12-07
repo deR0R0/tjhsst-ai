@@ -114,7 +114,7 @@ class Best_AI_bot:
         alpha, beta = float('-inf'), float('inf')
         for move, flipped in self.find_moves(board, color).items():
             new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
-            val = -self.negamax(new_board, self.opposite_color[color], 6, new_hash, -beta, -alpha)
+            val = -self.negamax(new_board, self.opposite_color[color], 5, new_hash, -beta, -alpha)
             if val > curr_max_value:
                 curr_max_move = move
                 curr_max_value = val
@@ -138,7 +138,6 @@ class Best_AI_bot:
     def negamax(self, board, color, search_depth, board_hash, alpha, beta):
         # returns best "value"
 
-        old_alpha = alpha
         # return hashed already
         if board_hash in self.lookup:
             cached_depth, cached_val, flag = self.lookup[board_hash]
@@ -153,6 +152,7 @@ class Best_AI_bot:
                 if alpha >= beta:
                     return cached_val
 
+        old_alpha = alpha
         # no more moves for me
         if self.stones_left(board) == 0:
             return self.score(board, color)
@@ -169,7 +169,7 @@ class Best_AI_bot:
 
         if search_depth <= 0:
             val = self.evaluate(board, color, moves)
-            #self.lookup[board_hash] = (0, val)
+            self.lookup[board_hash] = (0, val, "EXACT")
             return val
 
         # actual algo - maximizing all the time
@@ -184,7 +184,7 @@ class Best_AI_bot:
             if alpha >= beta:
                 break
         if value <= old_alpha:
-            flag = "UPPER",
+            flag = "HIGHER"
         elif value >= beta:
             flag = "LOWER"
         else:
@@ -223,20 +223,31 @@ class Best_AI_bot:
         - score of the game (my moves vs opp moves) ~ low impact (can sacrifice small amounts of pieces for a larger reward in the end)
         - corners should be worth many points, but need to evaulate IF WE TAKE IT, how many pieces do we give up to the opponent.
             - each corner worth maybe 5 points?
-            - take into account if the opponent can take it on their next turn too (deny corner)
         - how many moves can the opponent make vs my moves. (should be worth half points while evaling)
         - edges should be worth ~ 2 points more than just a normal flip?
         """
 
-        #my_moves = len(self.find_moves(board, color))
-        #opp_moves = len(self.find_moves(board, self.opposite_color[color]))
+        score = 0
+        # look at diff between points
+        score += self.score(board, color)
 
-        return self.score(board, color)
+        # check if we have a corner
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == color:
+                    score += 10
+                elif board[x][y] == self.opposite_color[color]:
+                    score -= 10
+
+        # check opponent moves
+        opp_moves = self.find_moves(board, self.opposite_color[color])
+        score += (len(possible_moves)-len(opp_moves))
+
+        return score
 
     def score(self, board, color):
         # returns the score of the board
         me_moves = 0
-        opp_moves = 0
         for x in range(len(board)):
             for y in range(len(board[0])):
                 if board[x][y] == ".":
@@ -244,8 +255,8 @@ class Best_AI_bot:
                 elif board[x][y] == color:
                     me_moves += 1
                 else:
-                    opp_moves += 1
-        return me_moves-opp_moves
+                    me_moves -= 1
+        return me_moves
 
     def find_moves(self, board, color) -> dict:
         # finds all possible moves
