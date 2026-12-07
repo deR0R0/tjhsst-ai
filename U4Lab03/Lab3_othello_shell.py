@@ -86,7 +86,13 @@ class Best_AI_bot:
         self.opposite_color = {self.black: self.white, self.white: self.black}
         self.x_max = None
         self.y_max = None
-
+        rng = random.Random(159814) # rando seed
+        self.zombrist_lookup = {
+            self.black: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)],
+            self.white: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)]
+        }
+        self.player_to_move = rng.getrandbits(64)
+        self.lookup = {}
 
     def best_strategy(self, board, color):
         # returns best move
@@ -100,12 +106,15 @@ class Best_AI_bot:
         self.me = color
 
         ''' Your code goes here '''
+        # first, hash the board and add it to the lookup
+        hashed_board = self.hash_board(board, color)
+
         curr_max_move = None
         curr_max_value = -99999
         # call minimax
         for move in self.find_moves(board, color):
-            new_board = self.make_move(board, color, move, self.find_flipped(board, move[0], move[1], color))
-            val = self.minimax(new_board, self.opposite_color[color], 3)
+            new_board, new_hash = self.make_move(board, color, move, self.find_flipped(board, move[0], move[1], color), hashed_board)
+            val = self.minimax(new_board, self.opposite_color[color], 3, new_hash)
             if val > curr_max_value:
                 curr_max_move = move
                 curr_max_value = val
@@ -123,10 +132,27 @@ class Best_AI_bot:
         return 1
     """
 
+    def hash_board(self, board, color):
+        h = 0
+        
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if (square:=board[x][y]) in self.zombrist_lookup:
+                    h ^= self.zombrist_lookup[square][x][y]
 
+        if color == self.white: # the 2nd player
+            h ^= self.player_to_move
 
-    def minimax(self, board, color, search_depth):
+        return h
+
+    def minimax(self, board, color, search_depth, board_hash):
         # returns best "value"
+
+        # return hashed already
+        if board_hash in self.lookup:
+            cached_depth, cached_val = self.lookup[board_hash]
+            if cached_depth >= search_depth:
+                return cached_val
 
         # no more moves for me
         if self.stones_left(board) == 0:
@@ -139,31 +165,31 @@ class Best_AI_bot:
             if len(list(opp_moves)) == 0:
                 return self.score(board, color) if color == self.me else self.score(board, self.opposite_color[color])
             # if current player has no moves, call minimax for opponent
-            new_eval = self.minimax(board, self.opposite_color[color], search_depth-1)
-            return new_eval
+            new_hash = board_hash ^ self.player_to_move
+            return self.minimax(board, self.opposite_color[color], search_depth-1, new_hash)
 
         if search_depth <= 0:
-            return self.evaluate(board, color, moves) if color == self.me else self.evaluate(board, self.opposite_color[color], moves)
+            val = self.evaluate(board, color, moves) if color == self.me else self.evaluate(board, self.opposite_color[color], moves)
+            self.lookup[board_hash] = (0, val)
+            return val
 
         # actual algo
         if self.me == color: # if it is us, we are maximizing
             value = -999999
-            moves = self.find_moves(board, color)
             for move in self.find_moves(board, color):
                 # make the move
                 flipped = self.find_flipped(board, move[0], move[1], color)
-                resulting_board = self.make_move(board, color, move, flipped)
-                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1)
+                resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
+                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
                 value = max(value, new_eval)
         else: # opponents move
             value = 999999
-            moves = self.find_moves(board, color)
             for move in self.find_moves(board, color):
                 flipped = self.find_flipped(board, move[0], move[1], color)
-                resulting_board = self.make_move(board, color, move, flipped)
-                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1)
+                resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
+                new_eval = self.minimax(resulting_board, self.opposite_color[color], search_depth-1, new_hash)
                 value = min(value, new_eval) 
-
+        self.lookup[board_hash] = (search_depth, value)
         return value
 
     def alphabeta(self, board, color, search_depth, alpha, beta):
@@ -179,14 +205,18 @@ class Best_AI_bot:
                     stones += 1
         return stones
 
-    def make_move(self, board: list, color, move, flipped: set):
+    def make_move(self, board: list, color, move, flipped: set, board_hash):
         # returns board that has been updated
         # board looks like [[BLACK< WHITE< BLACK]]
+        opposite = self.opposite_color[color]
         board_copy = [col[:] for col in board]
         for flip in list(flipped):
             board_copy[flip[0]][flip[1]] = color
+            board_hash ^= self.zombrist_lookup[opposite][flip[0]][flip[1]] ^ self.zombrist_lookup[color][flip[0]][flip[1]]
         board_copy[move[0]][move[1]] = color
-        return board_copy
+        board_hash ^= self.zombrist_lookup[color][move[0]][move[1]]
+        board_hash ^= self.player_to_move
+        return board_copy, board_hash
 
     def evaluate(self, board, color, possible_moves):
         # returns the utility value
