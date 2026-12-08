@@ -92,6 +92,12 @@ class Best_AI_bot:
         }
         self.player_to_move = rng.getrandbits(64)
         self.lookup = {}
+        self.cache_hit = 0
+        self.cache_miss = 0
+
+        self.eval_score_amount = 0.5
+        self.eval_corner_amount = 1
+        self.eval_diff_moves_amount = 1.5
 
     def best_strategy(self, board, color):
         # returns best move
@@ -119,7 +125,8 @@ class Best_AI_bot:
                 curr_max_move = move
                 curr_max_value = val
                 alpha = val
-
+        print("cache hit: ", self.cache_hit)
+        print("cache miss: ", self.cache_miss)
         return curr_max_move, 0
 
     def hash_board(self, board, color):
@@ -144,12 +151,14 @@ class Best_AI_bot:
             if cached_depth >= search_depth:
                 match flag:
                     case "EXACT":
+                        self.cache_hit += 1
                         return cached_val
                     case "LOWER":
                         alpha = max(alpha, cached_val)
                     case "HIGHER":
                         beta = min(beta, cached_val)
                 if alpha >= beta:
+                    self.cache_hit += 1
                     return cached_val
 
         old_alpha = alpha
@@ -190,6 +199,7 @@ class Best_AI_bot:
         else:
             flag = "EXACT"
         self.lookup[board_hash] = (search_depth, value, flag)
+        self.cache_miss += 1
         return value
 
     def stones_left(self, board):
@@ -229,19 +239,30 @@ class Best_AI_bot:
 
         score = 0
         # look at diff between points
-        score += self.score(board, color)
+        score += self.eval_score_amount * self.score(board, color)
 
         # check if we have a corner
         for x in range(self.x_max):
             for y in range(self.y_max):
                 if board[x][y] == color:
-                    score += 10
+                    score += 10 * self.eval_corner_amount
                 elif board[x][y] == self.opposite_color[color]:
-                    score -= 10
+                    score -= 10 * self.eval_corner_amount
 
         # check opponent moves
         opp_moves = self.find_moves(board, self.opposite_color[color])
-        score += (len(possible_moves)-len(opp_moves))
+        score += self.eval_diff_moves_amount * (len(possible_moves)-len(opp_moves))
+
+        # check for an actual win.
+        #if len(possible_moves)+len(opp_moves) == 0:
+        #    print("possible win path detected. terminating........")
+        #    board_score = self.score(board, color)
+        #    if board_score > 0:
+        #        return 99999
+        #    elif board_score < 0:
+        #        return -99999
+        #    else:
+        #        return 0
 
         return score
 
