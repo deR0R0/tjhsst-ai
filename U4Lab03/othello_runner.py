@@ -1,299 +1,506 @@
-# Author: Richard Zhan (class of 2020), Jan 2019
-# Modified by N.Kim on Jan 2020
-
-# This is a driver (client program) for testing purpose. Do not submit this.
-
+import contextlib
+import copy
+import importlib
+import inspect
+import io
+import queue
 import sys
-import os
+import threading
 import time
+import traceback
 import tkinter as tk
 
-# Change the following line
-from Lab3_othello_shell import RandomBot, Best_AI_bot
+BOT_MODULE = "Lab3_othello_shell"
+SIZE = 8
+TILE = 56
+MARGIN = 24
+BLACK = "#000000"
+WHITE = "#ffffff"
+SYM = {BLACK: "@", WHITE: "O"}
+OPP = {BLACK: WHITE, WHITE: BLACK}
+NAME = {BLACK: "Black", WHITE: "White"}
+DIRS = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+HUMAN = "Human"
+GREEN = "#2e7d32"
+LINE = "#1b4d1f"
+HINT = "#9ccc65"
+LAST = "#e53935"
 
 
-# constants
-delay_time = 0
-turn_off_printing = False
-tile_size = 50
-padding = 5
-x_max = 8
-y_max = 8
-board_x = x_max*tile_size+(x_max+1)*padding-2
-board_y = y_max*tile_size+(y_max+1)*padding-2
-white = "#ffffff"
-black = "#000000"
-grey = "#505050"
-green = "#00ff00"
-yellow = "#ffff00"
-brown = "#654321"
-blue = "#0000ff"
-cyan = "#00ffff"
-asterisk = " "+u'\u2217'
-directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
-opposite_color = {black: white, white: black}
-
-# variables
-player_types = {0: "Player", 1: "Random", 2: "Minimax AI", 3: "Alpha-beta AI", 4: "Best AI"}
-players = {black: None, white: None, None: None}
-player_max_times = {black: 0, white: 0}
-player_total_times = {black: 0, white: 0}
-p1_name = ""
-p2_name = ""
-root = None
-canvas = None
-turn = white
-board = []
-score1_str = None
-score2_str = None
-score1 = 2
-score2 = 2
-possible_moves = {}
-# commands
+def new_board():
+    b = [["."] * SIZE for _ in range(SIZE)]
+    m = SIZE // 2
+    b[m - 1][m - 1] = b[m][m] = "O"
+    b[m - 1][m] = b[m][m - 1] = "@"
+    return b
 
 
-def whose_turn(my_board, prev_turn):
-    global possible_moves
-    cur_turn = opposite_color[prev_turn]
-    possible_moves = find_moves(my_board, cur_turn)
-    if len(possible_moves) > 0:
-        return cur_turn
-    possible_moves = find_moves(my_board, prev_turn)
-    if len(possible_moves) > 0:
-        return prev_turn
+def flips(board, x, y, color):
+    if board[x][y] != ".":
+        return []
+    me, them = SYM[color], SYM[OPP[color]]
+    out = []
+    for dx, dy in DIRS:
+        run = []
+        i, j = x + dx, y + dy
+        while 0 <= i < SIZE and 0 <= j < SIZE and board[i][j] == them:
+            run.append((i, j))
+            i += dx
+            j += dy
+        if run and 0 <= i < SIZE and 0 <= j < SIZE and board[i][j] == me:
+            out += run
+    return out
+
+
+def legal_moves(board, color):
+    out = {}
+    for x in range(SIZE):
+        for y in range(SIZE):
+            f = flips(board, x, y, color)
+            if f:
+                out[(x, y)] = f
+    return out
+
+
+def apply_move(board, color, move, flipped):
+    x, y = move
+    board[x][y] = SYM[color]
+    for i, j in flipped:
+        board[i][j] = SYM[color]
+
+
+def counts(board):
+    flat = [c for col in board for c in col]
+    return flat.count("@"), flat.count("O")
+
+
+def square(move):
+    return chr(ord("a") + move[0]) + str(move[1] + 1)
+
+
+def print_board(board):
+    print("  " + " ".join(chr(ord("a") + i) for i in range(SIZE)))
+    for y in range(SIZE):
+        print(str(y + 1) + " " + " ".join(board[x][y] for x in range(SIZE)))
+    print()
+
+
+def load_bots(reload=False):
+    if reload and BOT_MODULE in sys.modules:
+        mod = importlib.reload(sys.modules[BOT_MODULE])
+    else:
+        mod = importlib.import_module(BOT_MODULE)
+    bots = {}
+    for name, obj in vars(mod).items():
+        if inspect.isclass(obj) and obj.__module__ == mod.__name__ and callable(getattr(obj, "best_strategy", None)):
+            bots[name] = obj
+    return bots
+
+
+def ask_bot(bot, board, color, quiet):
+    ctx = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
+    start = time.perf_counter()
+    try:
+        with ctx:
+            result = bot.best_strategy(board, color)
+        move = (int(result[0][0]), int(result[0][1]))
+        err = None
+    except Exception:
+        move, err = None, traceback.format_exc()
+    return move, err, time.perf_counter() - start
+
+
+def play_headless(black_cls, white_cls, quiet, alive):
+    bots = {BLACK: black_cls(), WHITE: white_cls()}
+    board = new_board()
+    turn = BLACK
+    maxt = {BLACK: 0.0, WHITE: 0.0}
+    while alive():
+        moves = legal_moves(board, turn)
+        if not moves:
+            if not legal_moves(board, OPP[turn]):
+                b, w = counts(board)
+                return b, w, maxt, None
+            turn = OPP[turn]
+            continue
+        move, err, dt = ask_bot(bots[turn], copy.deepcopy(board), turn, quiet)
+        maxt[turn] = max(maxt[turn], dt)
+        if err or move not in moves:
+            why = err.strip().splitlines()[-1] if err else "illegal move " + str(move)
+            return None, None, maxt, (turn, why)
+        apply_move(board, turn, move, moves[move])
+        turn = OPP[turn]
     return None
 
 
-def find_flipped(my_board, x, y, my_color):
-    if my_board[x][y] != ".":
-        return []
-    if my_color == black:
-        my_color = "@"
-    else:
-        my_color = "O"
-    flipped_stones = []
-    for incr in directions:
-        temp_flip = []
-        x_pos = x + incr[0]
-        y_pos = y + incr[1]
-        while 0 <= x_pos < x_max and 0 <= y_pos < y_max:
-            if my_board[x_pos][y_pos] == ".":
-                break
-            if my_board[x_pos][y_pos] == my_color:
-                flipped_stones += temp_flip
-                break
-            temp_flip.append([x_pos, y_pos])
-            x_pos += incr[0]
-            y_pos += incr[1]
-    return flipped_stones
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("Othello")
+        root.resizable(False, False)
+        self.q = queue.Queue()
+        self.gen = 0
+        self.frame = None
+        self.bots = {}
+        self.load_error = None
+        self.sel = {BLACK: tk.StringVar(value=HUMAN), WHITE: tk.StringVar(value=HUMAN)}
+        self.delay = tk.DoubleVar(value=0.2)
+        self.quiet = tk.BooleanVar(value=False)
+        self.print_boards = tk.BooleanVar(value=False)
+        self.batch_n = tk.StringVar(value="10")
+        self.batch_swap = tk.BooleanVar(value=True)
+        self.reload_bots(first=True)
+        self.poll()
+        self.show_menu()
+
+    def poll(self):
+        try:
+            while True:
+                self.q.get_nowait()()
+        except queue.Empty:
+            pass
+        self.root.after(30, self.poll)
+
+    def new_screen(self):
+        self.gen += 1
+        if self.frame:
+            self.frame.destroy()
+        self.frame = tk.Frame(self.root, padx=16, pady=16)
+        self.frame.pack()
+        return self.frame
+
+    def delay_ms(self):
+        return int(self.delay.get() * 1000)
+
+    def reload_bots(self, first=False):
+        try:
+            self.bots = load_bots(reload=not first)
+            self.load_error = None
+        except Exception:
+            self.bots = {}
+            self.load_error = traceback.format_exc().strip().splitlines()[-1]
+        for c in (BLACK, WHITE):
+            if self.sel[c].get() not in self.bots:
+                self.sel[c].set(HUMAN)
+        if not first:
+            self.show_menu("Reloaded " + BOT_MODULE if not self.load_error else "")
+
+    def show_menu(self, note=""):
+        f = self.new_screen()
+        tk.Label(f, text="Othello", font=("TkDefaultFont", 18, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        options = [HUMAN] + list(self.bots)
+        for col, c in enumerate((BLACK, WHITE)):
+            box = tk.LabelFrame(f, text=NAME[c], padx=10, pady=6)
+            box.grid(row=1, column=col, sticky="nsew", padx=(0, 8) if col == 0 else 0)
+            for name in options:
+                tk.Radiobutton(box, text=name, variable=self.sel[c], value=name, anchor="w").pack(fill="x")
+        if self.load_error:
+            tk.Label(f, text="Couldn't load " + BOT_MODULE + ": " + self.load_error, fg="#b00020", wraplength=380, justify="left").grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        opts = tk.Frame(f)
+        opts.grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        tk.Label(opts, text="Delay between moves (s)").grid(row=0, column=0, sticky="w")
+        tk.Scale(opts, variable=self.delay, from_=0, to=2, resolution=0.1, orient="horizontal", length=160).grid(row=0, column=1, sticky="w")
+        tk.Checkbutton(opts, text="Hide bot prints", variable=self.quiet).grid(row=1, column=0, columnspan=2, sticky="w")
+        tk.Checkbutton(opts, text="Print boards to console", variable=self.print_boards).grid(row=2, column=0, columnspan=2, sticky="w")
+        btns = tk.Frame(f)
+        btns.grid(row=4, column=0, columnspan=2, sticky="we", pady=(12, 0))
+        tk.Button(btns, text="Play", width=10, command=self.start_game).pack(side="left")
+        tk.Button(btns, text="Swap sides", command=self.swap_sides).pack(side="left", padx=6)
+        tk.Button(btns, text="Reload bots", command=self.reload_bots).pack(side="left")
+        batch = tk.LabelFrame(f, text="Batch (bots only, no board)", padx=10, pady=6)
+        batch.grid(row=5, column=0, columnspan=2, sticky="we", pady=(12, 0))
+        tk.Label(batch, text="Games").pack(side="left")
+        tk.Spinbox(batch, from_=1, to=1000, textvariable=self.batch_n, width=5).pack(side="left", padx=(4, 10))
+        tk.Checkbutton(batch, text="Alternate colors", variable=self.batch_swap).pack(side="left")
+        tk.Button(batch, text="Run", command=self.start_batch).pack(side="right")
+        self.menu_note = tk.Label(f, text=note, fg="#555555", anchor="w")
+        self.menu_note.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+    def swap_sides(self):
+        b, w = self.sel[BLACK].get(), self.sel[WHITE].get()
+        self.sel[BLACK].set(w)
+        self.sel[WHITE].set(b)
+
+    def label(self, c):
+        return NAME[c] + " (" + self.players[c] + ")"
+
+    def start_game(self):
+        self.players = {c: self.sel[c].get() for c in (BLACK, WHITE)}
+        self.show_game()
+
+    def swap_rematch(self):
+        self.players = {BLACK: self.players[WHITE], WHITE: self.players[BLACK]}
+        self.sel[BLACK].set(self.players[BLACK])
+        self.sel[WHITE].set(self.players[WHITE])
+        self.show_game()
+
+    def show_game(self):
+        self.bot_objs = {}
+        for c in (BLACK, WHITE):
+            if self.players[c] != HUMAN:
+                try:
+                    self.bot_objs[c] = self.bots[self.players[c]]()
+                except Exception:
+                    self.show_menu("Couldn't create " + self.players[c] + ": " + traceback.format_exc().strip().splitlines()[-1])
+                    return
+        f = self.new_screen()
+        self.board = new_board()
+        self.turn = BLACK
+        self.last = None
+        self.moves = {}
+        self.over = False
+        self.move_no = 0
+        self.info = ""
+        self.times = {BLACK: [], WHITE: []}
+        side = MARGIN * 2 + TILE * SIZE
+        self.canvas = tk.Canvas(f, width=side, height=side, highlightthickness=0, bg=f.cget("bg"))
+        self.canvas.grid(row=0, column=0)
+        self.canvas.bind("<Button-1>", self.click)
+        panel = tk.Frame(f, padx=14)
+        panel.grid(row=0, column=1, sticky="n")
+        self.score_lbl = {}
+        for c in (BLACK, WHITE):
+            row = tk.Frame(panel)
+            row.pack(fill="x", pady=2)
+            dot = tk.Canvas(row, width=18, height=18, highlightthickness=0, bg=f.cget("bg"))
+            dot.create_oval(2, 2, 16, 16, fill=c, outline="#000000")
+            dot.pack(side="left")
+            lbl = tk.Label(row, text="", anchor="w", font=("TkDefaultFont", 12))
+            lbl.pack(side="left", padx=6)
+            self.score_lbl[c] = lbl
+        self.status = tk.Label(panel, text="", anchor="w", justify="left", wraplength=230)
+        self.status.pack(fill="x", pady=(10, 0))
+        self.stats = tk.Label(panel, text="", anchor="w", justify="left", font=("TkFixedFont", 9))
+        self.stats.pack(fill="x", pady=(10, 0))
+        btns = tk.Frame(panel)
+        btns.pack(fill="x", pady=(14, 0))
+        tk.Button(btns, text="Rematch", command=self.show_game).pack(fill="x")
+        tk.Button(btns, text="Swap colors and rematch", command=self.swap_rematch).pack(fill="x", pady=4)
+        tk.Button(btns, text="Main menu", command=self.show_menu).pack(fill="x")
+        self.draw()
+        gen = self.gen
+        self.root.after(50, lambda: self.advance(gen))
+
+    def say(self, text):
+        self.status.config(text="\n".join(t for t in (self.info, text) if t))
+
+    def stats_text(self):
+        lines = ["Move " + str(self.move_no), "        last    max   total"]
+        for c in (BLACK, WHITE):
+            t = self.times[c]
+            if t:
+                lines.append("%-6s %6.2f %6.2f %7.2f" % (NAME[c], t[-1], max(t), sum(t)))
+            else:
+                lines.append("%-6s      -      -       -" % NAME[c])
+        return "\n".join(lines)
+
+    def draw(self):
+        cv = self.canvas
+        cv.delete("all")
+        for i in range(SIZE):
+            cv.create_text(MARGIN + i * TILE + TILE / 2, MARGIN / 2, text=chr(ord("a") + i))
+            cv.create_text(MARGIN / 2, MARGIN + i * TILE + TILE / 2, text=str(i + 1))
+        human = not self.over and self.players[self.turn] == HUMAN
+        for x in range(SIZE):
+            for y in range(SIZE):
+                x0, y0 = MARGIN + x * TILE, MARGIN + y * TILE
+                cx, cy = x0 + TILE / 2, y0 + TILE / 2
+                cv.create_rectangle(x0, y0, x0 + TILE, y0 + TILE, fill=GREEN, outline=LINE)
+                cell = self.board[x][y]
+                if cell != ".":
+                    cv.create_oval(x0 + 5, y0 + 5, x0 + TILE - 5, y0 + TILE - 5, fill=BLACK if cell == "@" else WHITE, outline="#000000")
+                elif human and (x, y) in self.moves:
+                    cv.create_oval(cx - 7, cy - 7, cx + 7, cy + 7, fill=HINT, outline="")
+        if self.last:
+            cx = MARGIN + self.last[0] * TILE + TILE / 2
+            cy = MARGIN + self.last[1] * TILE + TILE / 2
+            cv.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill=LAST, outline="")
+        b, w = counts(self.board)
+        for c, n in ((BLACK, b), (WHITE, w)):
+            mark = "  ◀" if not self.over and self.turn == c else ""
+            self.score_lbl[c].config(text=self.players[c] + ": " + str(n) + mark)
+        self.stats.config(text=self.stats_text())
+
+    def advance(self, gen):
+        if gen != self.gen or self.over:
+            return
+        moves = legal_moves(self.board, self.turn)
+        if not moves:
+            if not legal_moves(self.board, OPP[self.turn]):
+                self.finish()
+                return
+            self.info = self.label(self.turn) + " has no moves and passes"
+            self.turn = OPP[self.turn]
+            self.moves = {}
+            self.draw()
+            self.say("")
+            self.root.after(max(400, self.delay_ms()), lambda: self.advance(gen))
+            return
+        self.moves = moves
+        self.draw()
+        if self.players[self.turn] == HUMAN:
+            self.say(self.label(self.turn) + " to move")
+            return
+        self.say(self.label(self.turn) + " is thinking...")
+        bot, color, quiet = self.bot_objs[self.turn], self.turn, self.quiet.get()
+        snapshot = copy.deepcopy(self.board)
+
+        def work():
+            res = ask_bot(bot, snapshot, color, quiet)
+            self.q.put(lambda: self.bot_done(gen, res))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def bot_done(self, gen, res):
+        if gen != self.gen:
+            return
+        move, err, dt = res
+        self.times[self.turn].append(dt)
+        if err:
+            print(err, file=sys.stderr)
+            self.finish((self.turn, err.strip().splitlines()[-1]))
+            return
+        if move not in self.moves:
+            self.finish((self.turn, "illegal move " + str(move)))
+            return
+        self.play(move)
+
+    def click(self, e):
+        if self.over or self.players[self.turn] != HUMAN:
+            return
+        move = ((e.x - MARGIN) // TILE, (e.y - MARGIN) // TILE)
+        if e.x >= MARGIN and e.y >= MARGIN and move in self.moves:
+            self.play(move)
+
+    def play(self, move):
+        gen = self.gen
+        mover = self.turn
+        apply_move(self.board, mover, move, self.moves[move])
+        self.last = move
+        self.move_no += 1
+        self.info = self.label(mover) + " played " + square(move)
+        self.turn = OPP[mover]
+        self.moves = {}
+        self.draw()
+        self.say("")
+        if self.print_boards.get():
+            print(self.info)
+            print_board(self.board)
+        wait = self.delay_ms() if HUMAN not in self.players.values() or self.players[self.turn] != HUMAN else 0
+        self.root.after(max(1, wait), lambda: self.advance(gen))
+
+    def finish(self, forfeit=None):
+        self.over = True
+        self.moves = {}
+        b, w = counts(self.board)
+        if forfeit:
+            c, why = forfeit
+            text = self.label(c) + " forfeits: " + why + "\n" + self.label(OPP[c]) + " wins"
+        elif b > w:
+            text = self.label(BLACK) + " wins " + str(b) + "-" + str(w)
+        elif w > b:
+            text = self.label(WHITE) + " wins " + str(w) + "-" + str(b)
+        else:
+            text = "Draw " + str(b) + "-" + str(w)
+        self.draw()
+        self.say(text)
+        if self.print_boards.get():
+            print_board(self.board)
+            print(text)
+            print(self.stats_text())
+            print()
+
+    def start_batch(self):
+        a, b = self.sel[BLACK].get(), self.sel[WHITE].get()
+        if HUMAN in (a, b):
+            self.menu_note.config(text="Batch needs two bots", fg="#b00020")
+            return
+        try:
+            n = max(1, int(self.batch_n.get()))
+        except ValueError:
+            self.menu_note.config(text="Games has to be a number", fg="#b00020")
+            return
+        swap = self.batch_swap.get()
+        cls_a, cls_b = self.bots[a], self.bots[b]
+        f = self.new_screen()
+        gen = self.gen
+        self.batch = {
+            "a": a, "b": b, "n": n, "done": 0, "draws": 0,
+            "wins": {"A": 0, "B": 0}, "as_black": {"A": 0, "B": 0},
+            "forfeits": {"A": 0, "B": 0}, "maxt": {"A": 0.0, "B": 0.0},
+            "margin": 0, "last_error": "",
+        }
+        tk.Label(f, text=a + " (A) vs " + b + " (B)", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+        self.batch_lbl = tk.Label(f, text="", justify="left", anchor="w", font=("TkFixedFont", 10))
+        self.batch_lbl.pack(anchor="w", pady=(10, 0))
+        btns = tk.Frame(f)
+        btns.pack(fill="x", pady=(14, 0))
+        tk.Button(btns, text="Run again", command=self.start_batch).pack(side="left")
+        tk.Button(btns, text="Main menu", command=self.show_menu).pack(side="left", padx=6)
+        self.render_batch()
+
+        def work():
+            for i in range(n):
+                if self.gen != gen:
+                    return
+                a_black = not (swap and i % 2)
+                cb, cw = (cls_a, cls_b) if a_black else (cls_b, cls_a)
+                res = play_headless(cb, cw, True, lambda: self.gen == gen)
+                if res is None:
+                    return
+                self.q.put(lambda res=res, a_black=a_black: self.batch_record(gen, a_black, res))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def batch_record(self, gen, a_black, res):
+        if gen != self.gen:
+            return
+        bc, wc, maxt, forfeit = res
+        st = self.batch
+        side_a = BLACK if a_black else WHITE
+        st["done"] += 1
+        st["maxt"]["A"] = max(st["maxt"]["A"], maxt[side_a])
+        st["maxt"]["B"] = max(st["maxt"]["B"], maxt[OPP[side_a]])
+        if forfeit:
+            loser = "A" if forfeit[0] == side_a else "B"
+            winner = "B" if loser == "A" else "A"
+            st["forfeits"][loser] += 1
+            st["last_error"] = st[loser.lower()] + ": " + forfeit[1]
+        else:
+            sa, sb = (bc, wc) if a_black else (wc, bc)
+            st["margin"] += sa - sb
+            winner = "A" if sa > sb else "B" if sb > sa else None
+        if winner is None:
+            st["draws"] += 1
+        else:
+            st["wins"][winner] += 1
+            winner_side = side_a if winner == "A" else OPP[side_a]
+            if winner_side == BLACK:
+                st["as_black"][winner] += 1
+        self.render_batch()
+
+    def render_batch(self):
+        st = self.batch
+        status = "Done" if st["done"] == st["n"] else "Running"
+        lines = [
+            status + ": " + str(st["done"]) + "/" + str(st["n"]) + " games",
+            "",
+            "%-14s %5s %8s %7s %9s" % ("", "wins", "as black", "forfeit", "max time"),
+        ]
+        for k in ("A", "B"):
+            name = (st[k.lower()] + " (" + k + ")")[:14]
+            lines.append("%-14s %5d %8d %7d %8.2fs" % (name, st["wins"][k], st["as_black"][k], st["forfeits"][k], st["maxt"][k]))
+        lines.append("%-14s %5d" % ("Draws", st["draws"]))
+        if st["done"]:
+            lines.append("")
+            lines.append("Avg disc margin for A: %+.1f" % (st["margin"] / st["done"]))
+        if st["last_error"]:
+            lines.append("")
+            lines.append("Last forfeit: " + st["last_error"])
+        self.batch_lbl.config(text="\n".join(lines))
 
 
-def find_moves(my_board, my_color):
-    moves_found = {}
-    for i in range(len(my_board)):
-        for j in range(len(my_board[i])):
-            flipped_stones = find_flipped(my_board, i, j, my_color)
-            if len(flipped_stones) > 0:
-                moves_found.update({i*y_max+j: flipped_stones})
-    return moves_found
-
-
-def print_board(my_board):
-    # return  # comment to print board each time
-    print("\t", end="")
-    for i in range(x_max):
-        print(chr(ord("a")+i), end=" ")
-    print()
-    for i in range(y_max):
-        print(i+1, end="\t")
-        for j in range(x_max):
-            print(my_board[j][i], end=" ")
-        print()
-    print()
-
-
-def draw_rect(x_pos, y_pos, possible=False):
-    coord = [x_pos*(padding+tile_size)+padding+1, y_pos*(padding+tile_size)+padding+1,
-             (x_pos+1)*(padding+tile_size), (y_pos+1)*(padding+tile_size)]
-    if possible:
-        canvas.create_rectangle(coord, fill=cyan, activefill=yellow)
-    else:
-        canvas.create_rectangle(coord, fill=green)
-
-
-def draw_circle(x_pos, y_pos, fill_color):
-    coord = [x_pos*(padding+tile_size)+2*padding+1, y_pos*(padding+tile_size)+2*padding+1,
-             (x_pos+1)*(padding+tile_size)-padding, (y_pos+1)*(padding+tile_size)-padding]
-    canvas.create_oval(coord, fill=fill_color)
-
-
-def make_move(x, y):
-    if x*y_max+y not in possible_moves.keys():
-        return False
-    next_turn(x, y)
-    return True
-
-
-def click(event=None):
-    x = int((event.x-padding)/(padding+tile_size))
-    y = int((event.y-padding)/(padding+tile_size))
-    if x*y_max+y not in possible_moves.keys():
-        return
-    next_turn(x, y)
-
-
-def next_turn(x_pos, y_pos):
-    global turn, possible_moves, score1, score2
-    for pos in possible_moves:
-        draw_rect(int(pos/y_max), pos % y_max)
-    score1 = 0
-    score2 = 0
-    if turn == black:
-        color_symbol = "@"
-    else:
-        color_symbol = "O"
-    board[x_pos][y_pos] = color_symbol
-    draw_circle(x_pos, y_pos, turn)
-    for pos in possible_moves[x_pos*y_max+y_pos]:
-        board[pos[0]][pos[1]] = color_symbol
-        draw_circle(pos[0], pos[1], turn)
-    for i in range(len(board)):
-        for j in range(len(board[i])):
-            if board[i][j] == "@":
-                score1 += 1
-            if board[i][j] == "O":
-                score2 += 1
-    score1_str.set(p1_name+": "+str(score1))
-    score2_str.set(p2_name+": "+str(score2))
-    turn = whose_turn(board, turn)
-    if turn is None:
-        print_board(board)
-        print("Black ("+p1_name+") Max Time", player_max_times[black])
-        print("White ("+p2_name+") Max Time", player_max_times[white])
-        print("Black ("+p1_name+") Total Time", round(player_total_times[black], 3))
-        print("White ("+p2_name+") Total Time", round(player_total_times[white], 3))
-        if score1 == score2:
-            score1_str.set(p1_name+": "+str(score1)+" [Tie!]")
-            score2_str.set(p2_name+": "+str(score2)+" [Tie!]")
-        if score1 > score2:
-            score1_str.set(p1_name+": "+str(score1)+" [Winner!]")
-        if score1 < score2:
-            score2_str.set(p2_name+": "+str(score2)+" [Winner!]")
-        return
-    if turn == black:
-        score1_str.set(p1_name+": "+str(score1)+asterisk)
-    if turn == white:
-        score2_str.set(p2_name+": "+str(score2)+asterisk)
-    for pos in possible_moves.keys():
-        draw_rect(int(pos/y_max), pos % y_max, True)
-    print_board(board)
-    if players[turn] != "Player":
-        root.update()
-        time.sleep(delay_time)
-        start = time.time()
-        move, idc = players[turn].best_strategy(board, turn)
-        time_used = round(time.time()-start, 3)
-        # print("Time Used:", time_used, end=2*"\n")
-        player_max_times[turn] = max(player_max_times[turn], time_used)
-        player_total_times[turn] = player_total_times[turn]+time_used
-        next_turn(move[0], move[1])
-
-
-def init(choice_menu, e1, e2, v1, v2):
-    global turn_off_printing, turn, root, canvas, score1_str, score2_str, p1_name, p2_name, players, player_types
-    if turn_off_printing:
-        sys.stdout = open(os.devnull, 'w')
-    p1_name = e1.get()
-    p2_name = e2.get()
-    players[black] = player_types[v1.get()]
-    players[white] = player_types[v2.get()]
-    p1_name = players[black]
-    p2_name = players[white]
-    if players[black] == "Random":
-        players[black] = RandomBot()
-    elif players[black] == "Minimax AI":
-        players[black] = Minimax_AI_bot()
-    elif players[black] == "Alpha-beta AI":
-        players[black] = Alpha_beta_AI_bot()
-    elif players[black] == "Best AI":
-        players[black] = Best_AI_bot()
-    if players[white] == "Random":
-        players[white] = RandomBot()
-    elif players[white] == "Minimax AI":
-        players[white] = Minimax_AI_bot()
-    elif players[white] == "Alpha-beta AI":
-        players[white] = Alpha_beta_AI_bot()
-    elif players[white] == "Best AI":
-        players[white] = Best_AI_bot()
-    choice_menu.destroy()
+if __name__ == "__main__":
     root = tk.Tk()
-    root.title("Othello Game")
-    root.resizable(width=False, height=False)
-    canvas = tk.Canvas(root, width=board_x, height=board_y, bg=brown)
-    score1_str = tk.StringVar()
-    score2_str = tk.StringVar()
-    canvas.bind("<Button-1>", click)
-    canvas.grid(row=0, column=0, columnspan=2)
-    score1_str.set(p1_name+": "+str(score1)+asterisk)
-    score2_str.set(p2_name+": "+str(score2))
-    tk.Label(textvariable=score1_str, font=("Arial", 20), bg=brown, fg=black).grid(
-        row=1, column=0, sticky=tk.W+tk.E+tk.N+tk.S)
-    tk.Label(textvariable=score2_str, font=("Arial", 20), bg=brown, fg=white).grid(
-        row=1, column=1, sticky=tk.W+tk.E+tk.N+tk.S)
-    for i in range(x_max):
-        board.append([])
-        for j in range(y_max):
-            draw_rect(i, j)
-            board[i].append(".")
-    draw_circle(x_max/2-1, y_max/2-1, white)
-    draw_circle(x_max/2, y_max/2, white)
-    draw_circle(x_max/2-1, y_max/2, black)
-    draw_circle(x_max/2, y_max/2-1, black)
-    board[int(x_max/2-1)][int(y_max/2-1)] = "O"
-    board[int(x_max/2)][int(y_max/2)] = "O"
-    board[int(x_max/2-1)][int(y_max/2)] = "@"
-    board[int(x_max/2)][int(y_max/2-1)] = "@"
-    turn = whose_turn(board, turn)
-    for pos in possible_moves.keys():
-        draw_rect(int(pos/y_max), pos % y_max, True)
-    print_board(board)
-    if players[turn] != "Player":
-        root.update()
-        time.sleep(delay_time)
-        move, idc = players[turn].best_strategy(board, turn)
-        next_turn(move[0], move[1])
+    App(root)
     root.mainloop()
-
-
-def menu():
-    global p1_name, p2_name, radio_on, radio_off
-    choice_menu = tk.Tk()
-    choice_menu.title("Menu")
-    choice_menu.resizable(width=False, height=False)
-    tk.Label(text="Black", font=("Arial", 30), bg=black, fg=grey).grid(row=0, column=0, sticky=tk.W+tk.E+tk.N+tk.S)
-    tk.Label(text="White", font=("Arial", 30), bg=white, fg=black).grid(row=0, column=1, sticky=tk.W+tk.E+tk.N+tk.S)
-    v1 = tk.IntVar()
-    v2 = tk.IntVar()
-    v1.set(0)
-    v2.set(0)
-    tk.Radiobutton(text="Player", compound=tk.LEFT, font=("Arial", 20), bg=black, fg=grey, anchor=tk.W, variable=v1, value=0).grid(row=1, column=0, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Player", font=("Arial", 20), bg=white, fg=black, anchor=tk.W, variable=v2, value=0).grid(row=1, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Random", font=("Arial", 20), bg=black, fg=grey, anchor=tk.W, variable=v1, value=1).grid(row=2, column=0, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Random", font=("Arial", 20), bg=white, fg=black, anchor=tk.W, variable=v2, value=1).grid(row=2, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Minimax AI", font=("Arial", 20), bg=black, fg=grey, anchor=tk.W, variable=v1, value=2).grid(row=3, column=0, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Minimax AI", font=("Arial", 20), bg=white, fg=black, anchor=tk.W, variable=v2, value=2).grid(row=3, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Alpha-beta AI", font=("Arial", 20), bg=black, fg=grey, anchor=tk.W, variable=v1, value=3).grid(row=4, column=0, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Alpha-beta AI", font=("Arial", 20), bg=white, fg=black, anchor=tk.W, variable=v2, value=3).grid(row=4, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Best AI", font=("Arial", 20), bg=black, fg=grey, anchor=tk.W, variable=v1, value=4).grid(row=5, column=0, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Radiobutton(text="Best AI", font=("Arial", 20), bg=white, fg=black, anchor=tk.W, variable=v2, value=4).grid(row=5, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    e1 = tk.Entry(font=("Arial", 15), bg=black, fg=grey, width=12)
-    e2 = tk.Entry(font=("Arial", 15), bg=white, fg=black, width=12)
-    e1.insert(0, "Player 1 Name")
-    e2.insert(0, "Player 2 Name")
-    e1.grid(row=99, column=0, sticky=tk.W+tk.E+tk.N+tk.S)
-    e2.grid(row=99, column=1, sticky=tk.W + tk.E + tk.N + tk.S)
-    tk.Button(text="Begin", font=("Arial", 15), bg=white, fg=black, command=lambda: init(choice_menu, e1, e2, v1, v2)).grid(row=100, column=0, columnspan=2, sticky=tk.W+tk.E+tk.N+tk.S)
-    choice_menu.mainloop()
-
-
-menu()
