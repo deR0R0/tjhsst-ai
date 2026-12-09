@@ -77,8 +77,8 @@ class RandomBot:
 
         return flipped
 
-class Best_AI_bot:
-    def __init__(self):
+class V3:
+    def __init__(self, max_depth=3, time_limit=4.9):
         self.white = "O"
         self.black = "@"
         self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
@@ -96,12 +96,16 @@ class Best_AI_bot:
         self.cache_miss = 0
 
         self.eval_score_amount = 0.5
+        self.eval_score_evolve_amount = 10
         self.eval_corner_amount = 1
         self.eval_diff_moves_amount = 1.5
         self.eval_edge_amount = 1
         self.eval_corner_diag_amount = 1
 
         self.game_turn = 0
+
+        self.time_limit = time_limit
+        self.max_depth = max_depth
 
     def best_strategy(self, board, color):
         # returns best move
@@ -118,20 +122,34 @@ class Best_AI_bot:
         self.game_turn += 1
         # first, hash the board and add it to the lookup
         hashed_board = self.hash_board(board, color)
-        curr_max_move = None
+        moves = self.find_moves(board, color)
+        curr_max_move = next(iter(moves))
         curr_max_value = float('-inf')
-        # call minimax
-        alpha, beta = float('-inf'), float('inf')
-        for move, flipped in self.find_moves(board, color).items():
-            new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
-            val = -self.negamax(new_board, self.opposite_color[color], 5, new_hash, -beta, -alpha)
-            if val > curr_max_value:
-                curr_max_move = move
-                curr_max_value = val
-                alpha = val
-        print("cache hit: ", self.cache_hit)
-        print("cache miss: ", self.cache_miss)
-        print("turn: ", self.game_turn)
+        # call negamax
+        time_start = time.perf_counter()
+
+        for depth in range(1, self.max_depth+1):
+            if depth > 1 and (time.perf_counter() - time_start) >= self.time_limit:
+                break
+
+            alpha, beta = float('-inf'), float('inf')
+            depth_best_move = None
+            depth_best_value = float("-inf")
+            try:
+                for move, flipped in moves.items():
+                    new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
+                    val = -self.negamax(new_board, self.opposite_color[color], depth, new_hash, -beta, -alpha, time_start)
+                    if val > depth_best_value:
+                        depth_best_value = val
+                        depth_best_move = move
+                    if val > alpha:
+                        alpha = val
+                if depth_best_move is not None:
+                    curr_max_move = depth_best_move
+                    curr_max_value = depth_best_value
+            except TimeoutError:
+                break
+
         return curr_max_move, 0
 
     def hash_board(self, board, color):
@@ -147,8 +165,11 @@ class Best_AI_bot:
 
         return h
 
-    def negamax(self, board, color, search_depth, board_hash, alpha, beta):
+    def negamax(self, board, color, search_depth, board_hash, alpha, beta, time_start):
         # returns best "value"
+
+        if (time.perf_counter() - time_start) >= self.time_limit:
+            raise TimeoutError
 
         # return hashed already
         if board_hash in self.lookup:
@@ -169,6 +190,10 @@ class Best_AI_bot:
         old_alpha = alpha
         # no more moves for me
         if self.stones_left(board) == 0:
+            print("cache hits: ", self.cache_hit)
+            print("cache miss: ", self.cache_miss)
+            print("cache hit %: ", (cachehit:=self.cache_hit/(self.cache_hit+self.cache_miss)*100))
+            print("cache hit % ", "normal" if 10 <= cachehit <= 20 else "abnormal")
             return self.terminal_score(board, color)
 
         moves = self.find_moves(board, color)
@@ -179,7 +204,7 @@ class Best_AI_bot:
                 return self.terminal_score(board, color)
             # if current player has no moves, call minimax for opponent
             new_hash = board_hash ^ self.player_to_move
-            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha, time_start)
 
         if search_depth <= 0:
             val = self.evaluate(board, color, moves)
@@ -188,10 +213,10 @@ class Best_AI_bot:
 
         # actual algo - maximizing all the time
         value = float("-inf")
-        for move, flipped in moves.items():
+        for move, flipped in self.sort_moves(board, moves):
             # make the move
             resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
-            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha, time_start)
             value = max(value, new_eval)
             if value >= alpha:
                 alpha = value
@@ -206,6 +231,43 @@ class Best_AI_bot:
         self.lookup[board_hash] = (search_depth, value, flag)
         self.cache_miss += 1
         return value
+
+    def sort_moves(self, board, moves):
+        corners = {
+            (0,0),
+            (0, self.y_max-1),
+            (self.x_max-1, 0),
+            (self.x_max-1, self.y_max-1)
+        }
+        diag_corners = {
+            (1,1),
+            (1,self.y_max-2),
+            (self.x_max-2,1),
+            (self.x_max-2,self.y_max-2)
+        }
+        remaining = self.stones_left(board)
+
+        # function needed to see which item is actually important. (corners and edges. middle doens't have extra heuristic while the diagonal to corner is worse)
+        def move(item):
+            move, flipped = item
+            x, y = move
+            prio = 0
+
+            if move in corners:
+                prio += 10000
+            elif move in diag_corners: # don't prio the diagonal corners
+                prio -= 500
+            elif x in (0,self.x_max-1) or y in (0, self.y_max-1):
+                prio += 100
+
+            if remaining > 10:
+                prio -= len(flipped) * 5
+            else:
+                prio += len(flipped) * 5
+            return prio
+
+        return sorted(moves.items(), key=move, reverse=True)
+
 
     def stones_left(self, board):
         # returns number of stones that can still be placed (empty spots)
@@ -229,6 +291,24 @@ class Best_AI_bot:
         board_hash ^= self.player_to_move
         return board_copy, board_hash
 
+    def eval_edges_count(self, board, color, corners):
+        safe_edge_squares = set()
+
+        for corner_x, corner_y in corners:
+            if board[corner_x][corner_y] != color:
+                continue
+            safe_edge_squares.add((corner_x,corner_y))
+            for direc_x, direc_y in ((0, 1 if corner_y == 0 else -1), (1 if corner_x == 0 else -1, 0)):
+                nx, ny = corner_x + direc_x, corner_y + direc_y
+                while 0 <= nx < self.x_max and 0 <= ny < self.y_max:
+                    if board[nx][ny] != color:
+                        break
+                    safe_edge_squares.add((nx, ny))
+                    nx += direc_x
+                    ny += direc_y
+
+        return len(safe_edge_squares-corners)
+
     def evaluate(self, board, color, possible_moves):
         # returns the utility value
 
@@ -247,38 +327,56 @@ class Best_AI_bot:
         my_moves = possible_moves
         opp_moves = self.find_moves(board, self.opposite_color[color])
 
+        # determine the "phase" of the game we're in depending on how many stones are left
+        stones_left = self.stones_left(board)
+        phase = "EARLY"
+        if 28 <= stones_left < 48:
+            phase = "MID"
+        elif 0 <= stones_left <= 27:
+            phase = "LATE"
+
         # look at diff between points
-        score += self.eval_score_amount * self.score(board, color)
+        score += self.eval_score_amount * self.score(board, color) * (self.eval_score_evolve_amount // self.stones_left(board))
 
-        # check if we have a corner and edges
-        for x in range(self.x_max):
-            for y in range(self.y_max):
-                # check corner
-                if (x == 0 or x == self.x_max-1) and (y == 0 or y == self.y_max-1):
-                    # we have a corner, is it our color?
-                    if board[x][y] == color:
-                        score += 10 * self.eval_corner_amount
-                    elif board[x][y] == self.opposite_color[color]:
-                        score -= 10 * self.eval_corner_amount
+        #
+        corners = {
+            (0,0),
+            (0, self.y_max-1),
+            (self.x_max-1, 0),
+            (self.x_max-1, self.y_max-1)
+        }
 
-                # check edges
-                if (0 <= x < self.x_max and (y == 0 or y == self.y_max-1)) or (0 <= y < self.y_max and (x == 0 or x == self.x_max-1)):
-                    if board[x][y] == color:
-                        score += 2 * self.eval_edge_amount
-                    elif board[x][y] == self.opposite_color[color]:
-                        score -= 2 * self.eval_edge_amount
+        # look at edges
+        my_edges = self.eval_edges_count(board, color, corners)
+        opp_edges = self.eval_edges_count(board, self.opposite_color[color], corners)
+        score += self.eval_edge_amount * 4 * (my_edges-opp_edges)
 
-                # check diagonal from corner
-                if (x == 1 or x == self.x_max-2) and (y == 1 or y == self.y_max-2):
-                    if board[x][y] == color:
-                        score -= 10 * self.eval_corner_diag_amount
-                    elif board[x][y] == self.opposite_color[color]:
-                        score += 10 * self.eval_corner_diag_amount
+        # we check corners because corners are a very big part of othello; can't flip over once you claim it!
+        for corner_x, corner_y in corners:
+            dx = 1 if corner_x == 0 else -1
+            dy = 1 if corner_y == 0 else -1
+            # check corners
+            if board[corner_x][corner_y] == color:
+                score += 10 * self.eval_corner_amount
+            elif board[corner_x][corner_y] == self.opposite_color[color]:
+                score -= 10 * self.eval_corner_amount
 
+            # check corner diagonals
+            diag_x, diag_y = corner_x + dx, corner_y + dy
+            if board[diag_x][diag_y] == color and board[corner_x][corner_y] != color:
+                score -= 10 * self.eval_corner_diag_amount
+            elif board[diag_x][diag_y] == self.opposite_color[color] and board[corner_x][corner_y] != self.opposite_color[color]:
+                score += 10 * self.eval_corner_diag_amount
+
+            # check sides adj to corner!
+            for side_x, side_y in ((corner_x + dx, corner_y), (corner_x, corner_y + dy)):
+                if board[side_x][side_y] == color and board[corner_x][corner_y] != color:
+                    score -= 5 * self.eval_edge_amount
+                elif board[side_x][side_y] == self.opposite_color[color] and board[corner_x][corner_y] != self.opposite_color[color]:
+                    score += 5 * self.eval_edge_amount
 
         # check opponent moves
         score += self.eval_diff_moves_amount * (len(my_moves)-len(opp_moves))
-
         
 
         return score
@@ -337,7 +435,7 @@ class Best_AI_bot:
         return flipped_stones
 
 class GeminiBot:
-    def __init__(self, max_depth=6, time_limit=1.2):
+    def __init__(self, max_depth=6, time_limit=4.9):
         self.white = "O"
         self.black = "@"
         self.empty = "."
