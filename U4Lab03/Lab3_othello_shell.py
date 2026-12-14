@@ -95,13 +95,13 @@ class V3:
         self.cache_hit = 0
         self.cache_miss = 0
 
-        self.eval_score_amount = 0.942
-        self.eval_score_evolve_amount = 2.773
-        self.eval_corner_amount = 10.200
-        self.eval_diff_moves_amount = 10
-        self.eval_edge_amount = 1.033
-        self.eval_corner_diag_amount = 1.309
-        self.eval_frontier_amount = 5
+        self.eval_score_amount = 0.868550346494223
+        self.eval_score_evolve_amount = 1.6258924477733372
+        self.eval_corner_amount = 1.9989772605030574
+        self.eval_diff_moves_amount = 2.810168310393279
+        self.eval_edge_amount = 0.7698386983673967
+        self.eval_corner_diag_amount = 0.9747842905081181
+        self.eval_frontier_amount = 4.1932278018081875
 
         self.game_turn = 0
 
