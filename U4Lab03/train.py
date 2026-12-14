@@ -16,10 +16,12 @@ STATE_FILE = "v3_training.json"
 WORKERS = int(os.environ.get("SLURM_CPUS_PER_TASK", max(1, (os.cpu_count() or 2) - 1)))
 
 KEYS = ["eval_score_amount", "eval_score_evolve_amount", "eval_corner_amount",
-        "eval_diff_moves_amount", "eval_edge_amount", "eval_corner_diag_amount"]
+        "eval_diff_moves_amount", "eval_edge_amount", "eval_corner_diag_amount",
+        "eval_frontier_amount"]  # NEW
 
 # (name, class, weights, importance)
-FIXED = [("ClaudeBot", "ClaudeBot", None, 1.5),
+FIXED = [("NeelBot", "NeelBot", None, 1.5),  # NEW
+         ("ClaudeBot", "ClaudeBot", None, 1.5),
          ("GeminiBot", "GeminiBot", None, 1.0),
          ("V2", "V2", None, 1.0),
          ("V1", "V1", None, 1.0),
@@ -147,6 +149,10 @@ def benchmark(pool, state):
 
 
 def train(pool):
+    # NEW: stop early if V3 can't use the frontier weight
+    if not hasattr(bots.V3, "frontier_diff"):
+        sys.exit("Add frontier_diff to V3 first.")
+
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE) as f:
             state = json.load(f)
@@ -154,6 +160,24 @@ def train(pool):
         start = make_bot("V3", None, TIME)
         state = {"gens": [{k: getattr(start, k) for k in KEYS}],
                  "sigma": 0.35, "best": None, "best_score": None}
+        save(state)
+
+    # NEW: upgrade saved weights that predate the frontier term
+    key = "eval_frontier_amount"
+    if key not in state["gens"][-1]:
+        for old in state["gens"][:-1] + [state["best"]]:
+            if old is not None:
+                old[key] = 0
+        state["gens"][-1][key] = 5
+        save(state)
+
+    # NEW: re-score the old best if the opponents changed
+    names = [o[0] for o in FIXED]
+    if state.get("opponents") != names:
+        if state["best"] is not None:
+            print("Re-scoring your best weights...")
+            state["best_score"] = evaluate(pool, [state["best"]], FIXED, BENCH_SEEDS)[0][0]
+        state["opponents"] = names
         save(state)
 
     if state["best"] is None:
@@ -184,7 +208,7 @@ def train(pool):
 
 
 def check(pool):
-    """Original vs best weights on new openings with more time per move."""
+    """Original vs best weights on new openings at 0.5 s per move."""
     with open(STATE_FILE) as f:
         state = json.load(f)
     for label, weights in (("original", state["gens"][0]), ("best", state["best"])):

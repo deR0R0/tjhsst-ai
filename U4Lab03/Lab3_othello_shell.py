@@ -78,7 +78,7 @@ class RandomBot:
         return flipped
 
 class V3:
-    def __init__(self, max_depth=10, time_limit=0.5):
+    def __init__(self, max_depth=10, time_limit=4.5):
         self.white = "O"
         self.black = "@"
         self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
@@ -97,10 +97,11 @@ class V3:
 
         self.eval_score_amount = 0.942
         self.eval_score_evolve_amount = 2.773
-        self.eval_corner_amount = 5.200
-        self.eval_diff_moves_amount = 1.954
+        self.eval_corner_amount = 10.200
+        self.eval_diff_moves_amount = 10
         self.eval_edge_amount = 1.033
         self.eval_corner_diag_amount = 1.309
+        self.eval_frontier_amount = 5
 
         self.game_turn = 0
 
@@ -377,6 +378,19 @@ class V3:
 
         # check opponent moves
         score += self.eval_diff_moves_amount * (len(my_moves)-len(opp_moves))
+
+        # check frontier
+        diff = 0
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == ".":
+                    continue
+                for dx, dy in self.directions:
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < self.x_max and 0 <= ny < self.y_max and board[nx][ny] == ".":
+                        diff += -1 if board[x][y] == color else 1
+                        break  # count each disc only once
+        score += self.eval_frontier_amount * diff
         
 
         return score
@@ -1294,7 +1308,7 @@ def _terminal(P, O):
 
 
 class ClaudeBot:
-    def __init__(self, time_limit=4.5):
+    def __init__(self, time_limit=0.5):
         self.time_limit = time_limit
         self.tt = {}
         self.tt_cap = 500_000
@@ -1516,3 +1530,239 @@ def selftest(games=10):
             board[r][c] = me
             me = opp
     print("selftest passed")
+
+
+class NeelBot:
+
+   def __init__(self):
+      self.white = "O"
+      self.black = "@"
+      self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
+      self.opposite_color = {self.black: self.white, self.white: self.black}
+      self.x_max = None
+      self.y_max = None
+
+   def best_strategy(self, board, color):
+    # returns best move
+      self.x_max = len(board)
+      self.y_max = len(board[0])
+
+      if color == "#000000":
+         color = "@"
+      else:
+         color = "O"
+
+      self.my_color = color
+      self.cache = {}
+      opp = self.opposite_color[color]
+
+      moves = self.find_moves(board, color)
+      empties = self.stones_left(board)
+
+      if empties <= 8:
+         depth = empties
+      else:
+         depth = 6
+
+      ordered = moves
+      
+      best_move = None
+      alpha = -float('inf')
+      beta = float('inf')
+      for key in ordered:
+         move = [key // self.y_max, key % self.y_max]
+         new_board = self.make_move(board, color, move, moves[key])
+         value = -self.alphabeta(new_board, opp, depth - 1, -beta, -alpha)
+         if best_move is None or value > alpha:
+            alpha = value
+            best_move = move
+      return best_move, 0
+
+   def minimax(self, board, color, search_depth):
+    # returns best "value"
+      opp = self.opposite_color[color]
+      moves = self.find_moves(board, color)
+      game_over = len(moves) == 0 and len(self.find_moves(board, opp)) == 0
+
+      if search_depth == 0 or game_over:
+         if color == self.my_color:
+            mine = moves
+         else:
+            mine = self.find_moves(board, self.my_color)
+         return self.evaluate(board, self.my_color, mine)
+
+      if len(moves) == 0:
+         return self.minimax(board, opp, search_depth)
+
+      values = []
+      for key, flipped in moves.items():
+         move = [key // self.y_max, key % self.y_max]
+         new_board = self.make_move(board, color, move, flipped)
+         values.append(self.minimax(new_board, opp, search_depth - 1))
+
+      if color == self.my_color:
+         return max(values)
+      return min(values)
+
+   def negamax(self, board, color, search_depth):
+    # returns best "value"
+      c_key = (self.make_key(board, color), search_depth)
+      if c_key in self.cache:
+         return self.cache[c_key]
+
+      opp = self.opposite_color[color]
+      moves = self.find_moves(board, color)
+
+      if search_depth == 0:
+         result = self.evaluate(board, color, moves)
+      elif len(moves) == 0:
+         if len(self.find_moves(board, opp)) == 0:
+            result = self.evaluate(board, color, moves) #game over
+         else:
+            result = -self.negamax(board, opp, search_depth) #pass
+      else:
+         result = -float('inf')
+         for key, flipped in moves.items():
+            move = [key // self.y_max, key % self.y_max]
+            new_board = self.make_move(board, color, move, flipped)
+            value = -self.negamax(new_board, opp, search_depth - 1)
+            if value > result:
+               result = value
+
+      self.cache[c_key] = result
+      return result
+      
+   def alphabeta(self, board, color, search_depth, alpha, beta):
+    # returns best "value" while also pruning
+      opp = self.opposite_color[color]
+      moves = self.find_moves(board, color)
+
+      if search_depth == 0:
+         return self.evaluate(board, color, moves)
+
+      if len(moves) == 0:
+         if len(self.find_moves(board, opp)) == 0:
+            return self.evaluate(board, color, moves)  #game over
+         return -self.alphabeta(board, opp, search_depth, -beta, -alpha)  #pass
+
+      ordered = moves
+      for key in ordered:
+         move = [key // self.y_max, key % self.y_max]
+         new_board = self.make_move(board, color, move, moves[key])
+         value = -self.alphabeta(new_board, opp, search_depth - 1, -beta, -alpha)
+         if value > alpha:
+            alpha = value
+         if alpha >= beta:
+            break 
+      return alpha
+
+   def make_key(self, board, color):
+    # hashes the board
+      return ''.join(''.join(column) for column in board) + color
+
+   def stones_left(self, board):
+    # returns number of stones that can still be placed
+      count = 0
+      for x in range (len(board)):
+         for y in range (len(board[0])):
+            if board[x][y] == '.':
+               count += 1
+      return count 
+
+   def make_move(self, board, color, move, flipped):
+    # returns board that has been updated
+      new_board = [column[:] for column in board]
+      new_board[move[0]][move[1]] = color
+      for fx, fy in flipped:
+         new_board[fx][fy] = color
+      return new_board
+
+   def evaluate(self, board, color, possible_moves):
+    # returns the utility value
+      opp = self.opposite_color[color]
+      opp_moves = self.find_moves(board, opp)
+      if len(possible_moves) == 0 and len(opp_moves) == 0:
+         return 1000 * self.score(board, color)
+
+      value = len(possible_moves) - len(opp_moves)          # mobility
+
+      x_last = self.x_max - 1
+      y_last = self.y_max - 1
+      corners = [(0, 0), (0, y_last), (x_last, 0), (x_last, y_last)]
+      for cx, cy in corners:
+         if board[cx][cy] == color:
+            value += 25                                      # my corner
+         elif board[cx][cy] == opp:
+            value -= 25                                      # their corner
+         else:
+            # corner is empty: squares next to it are risky
+            dx = 1 if cx == 0 else -1
+            dy = 1 if cy == 0 else -1
+            for nx, ny in [(cx + dx, cy), (cx, cy + dy), (cx + dx, cy + dy)]:
+               if board[nx][ny] == color:
+                  value -= 8
+               elif board[nx][ny] == opp:
+                  value += 8
+
+      for x in range(self.x_max):                            # frontier discs
+         for y in range(self.y_max):
+            if board[x][y] == '.':
+               continue
+            for ddx, ddy in self.directions:
+               ax, ay = x + ddx, y + ddy
+               if 0 <= ax < self.x_max and 0 <= ay < self.y_max and board[ax][ay] == '.':
+                  if board[x][y] == color:
+                     value -= 1
+                  else:
+                     value += 1
+                  break
+      return value
+   
+
+   def score(self, board, color):
+    # returns the score of the board 
+      opp = self.opposite_color[color]
+      myself = 0
+      them = 0
+      for x in range(len(board)):
+         for y in range (len(board[0])):
+            if board[x][y] == color:
+               myself += 1
+            elif board[x][y] == opp:
+               them += 1
+
+      return myself - them
+
+   def find_moves(self, board, color):
+    # finds all possible moves
+      moves = {}
+      for x in range(len(board)):
+         for y in range(len(board[x])):
+            flipped = self.find_flipped(board, x, y, color)
+            if len(flipped) > 0:
+               moves[x * self.y_max + y] = flipped
+      return moves
+
+   def find_flipped(self, board, x, y, color):
+    # finds which chips would be flipped given a move and color
+    if board[x][y] != '.': return []
+    
+    opp = self.opposite_color[color]
+    flipped = []
+    
+    for dx, dy in self.directions:
+      temp = []
+      cx = x + dx
+      cy = y + dy
+      while 0 <= cx < self.x_max and 0 <= cy < self.y_max:
+         if board[cx][cy] == '.':
+            break #empty square
+         if board[cx][cy] == color:
+            flipped += temp
+            break #found stone with same color
+         elif board[cx][cy] == opp:
+            temp.append([cx, cy]) #keeps track of direction
+         cx += dx
+         cy += dy
+    
+    return flipped
