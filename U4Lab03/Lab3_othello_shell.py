@@ -95,12 +95,12 @@ class V3:
         self.cache_hit = 0
         self.cache_miss = 0
 
-        self.eval_score_amount = 1
-        self.eval_score_evolve_amount = 10
-        self.eval_corner_amount = 10
-        self.eval_diff_moves_amount = 2
-        self.eval_edge_amount = 1
-        self.eval_corner_diag_amount = 1
+        self.eval_score_amount = 0.942
+        self.eval_score_evolve_amount = 2.773
+        self.eval_corner_amount = 5.200
+        self.eval_diff_moves_amount = 1.954
+        self.eval_edge_amount = 1.033
+        self.eval_corner_diag_amount = 1.309
 
         self.game_turn = 0
 
