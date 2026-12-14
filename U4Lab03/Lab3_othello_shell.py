@@ -310,6 +310,19 @@ class V3:
 
         return len(safe_edge_squares-corners)
 
+    def frontier_diff(self, board, color):
+        diff = 0
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == ".":
+                    continue
+                for dx, dy in self.directions:
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < self.x_max and 0 <= ny < self.y_max and board[nx][ny] == ".":
+                        diff += -1 if board[x][y] == color else 1
+                        break
+        return diff
+
     def evaluate(self, board, color, possible_moves):
         # returns the utility value
 
@@ -380,17 +393,7 @@ class V3:
         score += self.eval_diff_moves_amount * (len(my_moves)-len(opp_moves))
 
         # check frontier
-        diff = 0
-        for x in range(self.x_max):
-            for y in range(self.y_max):
-                if board[x][y] == ".":
-                    continue
-                for dx, dy in self.directions:
-                    nx, ny = x + dx, y + dy
-                    if 0 <= nx < self.x_max and 0 <= ny < self.y_max and board[nx][ny] == ".":
-                        diff += -1 if board[x][y] == color else 1
-                        break  # count each disc only once
-        score += self.eval_frontier_amount * diff
+        score += self.eval_frontier_amount * self.frontier_diff(board, color)
         
 
         return score
