@@ -1,0 +1,15 @@
+{
+  "gens": [
+    {
+      "eval_score_amount": 1,
+      "eval_score_evolve_amount": 10,
+      "eval_corner_amount": 10,
+      "eval_diff_moves_amount": 2,
+      "eval_edge_amount": 1,
+      "eval_corner_diag_amount": 1
+    }
+  ],
+  "sigma": 0.35,
+  "best": null,
+  "best_score": null
+}

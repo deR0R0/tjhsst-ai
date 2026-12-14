@@ -78,7 +78,7 @@ class RandomBot:
         return flipped
 
 class V3:
-    def __init__(self, max_depth=3, time_limit=4.9):
+    def __init__(self, max_depth=10, time_limit=0.5):
         self.white = "O"
         self.black = "@"
         self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
@@ -95,10 +95,10 @@ class V3:
         self.cache_hit = 0
         self.cache_miss = 0
 
-        self.eval_score_amount = 0.5
+        self.eval_score_amount = 1
         self.eval_score_evolve_amount = 10
-        self.eval_corner_amount = 1
-        self.eval_diff_moves_amount = 1.5
+        self.eval_corner_amount = 10
+        self.eval_diff_moves_amount = 2
         self.eval_edge_amount = 1
         self.eval_corner_diag_amount = 1
 
@@ -193,7 +193,7 @@ class V3:
             print("cache hits: ", self.cache_hit)
             print("cache miss: ", self.cache_miss)
             print("cache hit %: ", (cachehit:=self.cache_hit/(self.cache_hit+self.cache_miss)*100))
-            print("cache hit % ", "normal" if 10 <= cachehit <= 20 else "abnormal")
+            print("cache hit % ", "normal" if 10 <= cachehit <= 35 else "abnormal")
             return self.terminal_score(board, color)
 
         moves = self.find_moves(board, color)
@@ -336,7 +336,7 @@ class V3:
             phase = "LATE"
 
         # look at diff between points
-        score += self.eval_score_amount * self.score(board, color) * (self.eval_score_evolve_amount // self.stones_left(board))
+        score += self.eval_score_amount * self.score(board, color) * (self.eval_score_evolve_amount / self.stones_left(board))
 
         #
         corners = {
@@ -389,6 +389,477 @@ class V3:
             return moves - 1000000
         else:
             return 0
+
+    def score(self, board, color):
+        # returns the score of the board
+        me_moves = 0
+        for x in range(len(board)):
+            for y in range(len(board[0])):
+                if board[x][y] == ".":
+                    continue
+                elif board[x][y] == color:
+                    me_moves += 1
+                else:
+                    me_moves -= 1
+        return me_moves
+
+    def find_moves(self, board, color) -> dict:
+        # finds all possible moves
+        moves = {}
+        for x in range(len(board)):
+            for y in range(len(board[0])):
+                if board[x][y] != ".":
+                    continue
+                flipped = self.find_flipped(board, x, y, color)
+                if flipped:
+                    moves[(x,y)] = flipped
+        return moves
+
+    def find_flipped(self, board, x, y, color):
+        if board[x][y] != ".":
+            return []
+        flipped_stones = []
+        for incr in self.directions:
+            temp_flip = []
+            x_pos = x + incr[0]
+            y_pos = y + incr[1]
+            while 0 <= x_pos < self.x_max and 0 <= y_pos < self.y_max:
+                if board[x_pos][y_pos] == ".":
+                    break
+                if board[x_pos][y_pos] == color:
+                    flipped_stones += temp_flip
+                    break
+                temp_flip.append((x_pos, y_pos))
+                x_pos += incr[0]
+                y_pos += incr[1]
+        return flipped_stones
+
+class V2:
+    def __init__(self):
+        self.white = "O"
+        self.black = "@"
+        self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
+        self.opposite_color = {self.black: self.white, self.white: self.black}
+        self.x_max = None
+        self.y_max = None
+        rng = random.Random(127123) # rando seed
+        self.zombrist_lookup = {
+            self.black: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)],
+            self.white: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)]
+        }
+        self.player_to_move = rng.getrandbits(64)
+        self.lookup = {}
+        self.cache_hit = 0
+        self.cache_miss = 0
+
+        self.eval_score_amount = 0.5
+        self.eval_corner_amount = 1
+        self.eval_diff_moves_amount = 1.5
+        self.eval_edge_amount = 1
+        self.eval_corner_diag_amount = 1
+
+        self.game_turn = 0
+
+    def best_strategy(self, board, color):
+        # returns best move
+        self.x_max = len(board)
+        self.y_max = len(board[0])
+        if color == "#000000":
+            color = "@"
+        else:
+            color = "O"
+
+        self.me = color
+
+        ''' Your code goes here '''
+        self.game_turn += 1
+        # first, hash the board and add it to the lookup
+        hashed_board = self.hash_board(board, color)
+        curr_max_move = None
+        curr_max_value = float('-inf')
+        # call minimax
+        alpha, beta = float('-inf'), float('inf')
+        for move, flipped in self.find_moves(board, color).items():
+            new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
+            val = -self.negamax(new_board, self.opposite_color[color], 5, new_hash, -beta, -alpha)
+            if val > curr_max_value:
+                curr_max_move = move
+                curr_max_value = val
+                alpha = val
+        print("cache hit: ", self.cache_hit)
+        print("cache miss: ", self.cache_miss)
+        print("turn: ", self.game_turn)
+        return curr_max_move, 0
+
+    def hash_board(self, board, color):
+        h = 0
+        
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if (square:=board[x][y]) in self.zombrist_lookup:
+                    h ^= self.zombrist_lookup[square][x][y]
+
+        if color == self.white: # the 2nd player
+            h ^= self.player_to_move
+
+        return h
+
+    def negamax(self, board, color, search_depth, board_hash, alpha, beta):
+        # returns best "value"
+
+        # return hashed already
+        if board_hash in self.lookup:
+            cached_depth, cached_val, flag = self.lookup[board_hash]
+            if cached_depth >= search_depth:
+                match flag:
+                    case "EXACT":
+                        self.cache_hit += 1
+                        return cached_val
+                    case "LOWER":
+                        alpha = max(alpha, cached_val)
+                    case "HIGHER":
+                        beta = min(beta, cached_val)
+                if alpha >= beta:
+                    self.cache_hit += 1
+                    return cached_val
+
+        old_alpha = alpha
+        # no more moves for me
+        if self.stones_left(board) == 0:
+            return self.terminal_score(board, color)
+
+        moves = self.find_moves(board, color)
+
+        if len(moves) == 0:
+            opp_moves = self.find_moves(board, self.opposite_color[color])
+            if len(opp_moves) == 0:
+                return self.terminal_score(board, color)
+            # if current player has no moves, call minimax for opponent
+            new_hash = board_hash ^ self.player_to_move
+            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+
+        if search_depth <= 0:
+            val = self.evaluate(board, color, moves)
+            self.lookup[board_hash] = (0, val, "EXACT")
+            return val
+
+        # actual algo - maximizing all the time
+        value = float("-inf")
+        for move, flipped in moves.items():
+            # make the move
+            resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
+            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+            value = max(value, new_eval)
+            if value >= alpha:
+                alpha = value
+            if alpha >= beta:
+                break
+        if value <= old_alpha:
+            flag = "HIGHER"
+        elif value >= beta:
+            flag = "LOWER"
+        else:
+            flag = "EXACT"
+        self.lookup[board_hash] = (search_depth, value, flag)
+        self.cache_miss += 1
+        return value
+
+    def stones_left(self, board):
+        # returns number of stones that can still be placed (empty spots)
+        stones = 0
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == ".":
+                    stones += 1
+        return stones
+
+    def make_move(self, board: list, color, move, flipped: list, board_hash):
+        # returns board that has been updated
+        # board looks like [[BLACK< WHITE< BLACK]]
+        opposite = self.opposite_color[color]
+        board_copy = [col[:] for col in board]
+        for flip in flipped:
+            board_copy[flip[0]][flip[1]] = color
+            board_hash ^= self.zombrist_lookup[opposite][flip[0]][flip[1]] ^ self.zombrist_lookup[color][flip[0]][flip[1]]
+        board_copy[move[0]][move[1]] = color
+        board_hash ^= self.zombrist_lookup[color][move[0]][move[1]]
+        board_hash ^= self.player_to_move
+        return board_copy, board_hash
+
+    def evaluate(self, board, color, possible_moves):
+        # returns the utility value
+
+        """
+        planning:
+        what are the things we want to take into account for this?
+        - score of the game (my moves vs opp moves) ~ low impact (can sacrifice small amounts of pieces for a larger reward in the end)
+        - corners should be worth many points, but need to evaulate IF WE TAKE IT, how many pieces do we give up to the opponent.
+            - each corner worth maybe 5 points?
+        - how many moves can the opponent make vs my moves. (should be worth half points while evaling)
+        - edges should be worth ~ 2 points more than just a normal flip?
+        """
+
+        score = 0
+
+        my_moves = possible_moves
+        opp_moves = self.find_moves(board, self.opposite_color[color])
+
+        # look at diff between points
+        score += self.eval_score_amount * self.score(board, color)
+
+        # check if we have a corner and edges
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                # check corner
+                if (x == 0 or x == self.x_max-1) and (y == 0 or y == self.y_max-1):
+                    # we have a corner, is it our color?
+                    if board[x][y] == color:
+                        score += 10 * self.eval_corner_amount
+                    elif board[x][y] == self.opposite_color[color]:
+                        score -= 10 * self.eval_corner_amount
+
+                # check edges
+                if (0 <= x < self.x_max and (y == 0 or y == self.y_max-1)) or (0 <= y < self.y_max and (x == 0 or x == self.x_max-1)):
+                    if board[x][y] == color:
+                        score += 2 * self.eval_edge_amount
+                    elif board[x][y] == self.opposite_color[color]:
+                        score -= 2 * self.eval_edge_amount
+
+                # check diagonal from corner
+                if (x == 1 or x == self.x_max-2) and (y == 1 or y == self.y_max-2):
+                    if board[x][y] == color:
+                        score -= 10 * self.eval_corner_diag_amount
+                    elif board[x][y] == self.opposite_color[color]:
+                        score += 10 * self.eval_corner_diag_amount
+
+
+        # check opponent moves
+        score += self.eval_diff_moves_amount * (len(my_moves)-len(opp_moves))
+
+        
+
+        return score
+
+    def terminal_score(self, board, color):
+        moves = self.score(board, color)
+        if moves > 0:
+            return 1000000 + moves
+        elif moves < 0:
+            return moves - 1000000
+        else:
+            return 0
+
+    def score(self, board, color):
+        # returns the score of the board
+        me_moves = 0
+        for x in range(len(board)):
+            for y in range(len(board[0])):
+                if board[x][y] == ".":
+                    continue
+                elif board[x][y] == color:
+                    me_moves += 1
+                else:
+                    me_moves -= 1
+        return me_moves
+
+    def find_moves(self, board, color) -> dict:
+        # finds all possible moves
+        moves = {}
+        for x in range(len(board)):
+            for y in range(len(board[0])):
+                if board[x][y] != ".":
+                    continue
+                flipped = self.find_flipped(board, x, y, color)
+                if flipped:
+                    moves[(x,y)] = flipped
+        return moves
+
+    def find_flipped(self, board, x, y, color):
+        if board[x][y] != ".":
+            return []
+        flipped_stones = []
+        for incr in self.directions:
+            temp_flip = []
+            x_pos = x + incr[0]
+            y_pos = y + incr[1]
+            while 0 <= x_pos < self.x_max and 0 <= y_pos < self.y_max:
+                if board[x_pos][y_pos] == ".":
+                    break
+                if board[x_pos][y_pos] == color:
+                    flipped_stones += temp_flip
+                    break
+                temp_flip.append((x_pos, y_pos))
+                x_pos += incr[0]
+                y_pos += incr[1]
+        return flipped_stones
+
+class V1:
+    def __init__(self):
+        self.white = "O"
+        self.black = "@"
+        self.directions = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]
+        self.opposite_color = {self.black: self.white, self.white: self.black}
+        self.x_max = None
+        self.y_max = None
+        rng = random.Random(127123) # rando seed
+        self.zombrist_lookup = {
+            self.black: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)],
+            self.white: [[rng.getrandbits(64) for _ in range(8)] for _ in range(8)]
+        }
+        self.player_to_move = rng.getrandbits(64)
+        self.lookup = {}
+
+    def best_strategy(self, board, color):
+        # returns best move
+        self.x_max = len(board)
+        self.y_max = len(board[0])
+        if color == "#000000":
+            color = "@"
+        else:
+            color = "O"
+
+        self.me = color
+
+        ''' Your code goes here '''
+        # first, hash the board and add it to the lookup
+        hashed_board = self.hash_board(board, color)
+
+        curr_max_move = None
+        curr_max_value = float('-inf')
+        # call minimax
+        alpha, beta = float('-inf'), float('inf')
+        for move, flipped in self.find_moves(board, color).items():
+            new_board, new_hash = self.make_move(board, color, move, flipped, hashed_board)
+            val = -self.negamax(new_board, self.opposite_color[color], 5, new_hash, -beta, -alpha)
+            if val > curr_max_value:
+                curr_max_move = move
+                curr_max_value = val
+                alpha = val
+
+        return curr_max_move, 0
+
+    def hash_board(self, board, color):
+        h = 0
+        
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if (square:=board[x][y]) in self.zombrist_lookup:
+                    h ^= self.zombrist_lookup[square][x][y]
+
+        if color == self.white: # the 2nd player
+            h ^= self.player_to_move
+
+        return h
+
+    def negamax(self, board, color, search_depth, board_hash, alpha, beta):
+        # returns best "value"
+
+        # return hashed already
+        if board_hash in self.lookup:
+            cached_depth, cached_val, flag = self.lookup[board_hash]
+            if cached_depth >= search_depth:
+                match flag:
+                    case "EXACT":
+                        return cached_val
+                    case "LOWER":
+                        alpha = max(alpha, cached_val)
+                    case "HIGHER":
+                        beta = min(beta, cached_val)
+                if alpha >= beta:
+                    return cached_val
+
+        old_alpha = alpha
+        # no more moves for me
+        if self.stones_left(board) == 0:
+            return self.score(board, color)
+
+        moves = self.find_moves(board, color)
+
+        if len(moves) == 0:
+            opp_moves = self.find_moves(board, self.opposite_color[color])
+            if len(opp_moves) == 0:
+                return self.score(board, color)
+            # if current player has no moves, call minimax for opponent
+            new_hash = board_hash ^ self.player_to_move
+            return -self.negamax(board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+
+        if search_depth <= 0:
+            val = self.evaluate(board, color, moves)
+            self.lookup[board_hash] = (0, val, "EXACT")
+            return val
+
+        # actual algo - maximizing all the time
+        value = float("-inf")
+        for move, flipped in moves.items():
+            # make the move
+            resulting_board, new_hash = self.make_move(board, color, move, flipped, board_hash)
+            new_eval = -self.negamax(resulting_board, self.opposite_color[color], search_depth-1, new_hash, -beta, -alpha)
+            value = max(value, new_eval)
+            if value >= alpha:
+                alpha = value
+            if alpha >= beta:
+                break
+        if value <= old_alpha:
+            flag = "HIGHER"
+        elif value >= beta:
+            flag = "LOWER"
+        else:
+            flag = "EXACT"
+        self.lookup[board_hash] = (search_depth, value, flag)
+        return value
+
+    def stones_left(self, board):
+        # returns number of stones that can still be placed (empty spots)
+        stones = 0
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == ".":
+                    stones += 1
+        return stones
+
+    def make_move(self, board: list, color, move, flipped: list, board_hash):
+        # returns board that has been updated
+        # board looks like [[BLACK< WHITE< BLACK]]
+        opposite = self.opposite_color[color]
+        board_copy = [col[:] for col in board]
+        for flip in flipped:
+            board_copy[flip[0]][flip[1]] = color
+            board_hash ^= self.zombrist_lookup[opposite][flip[0]][flip[1]] ^ self.zombrist_lookup[color][flip[0]][flip[1]]
+        board_copy[move[0]][move[1]] = color
+        board_hash ^= self.zombrist_lookup[color][move[0]][move[1]]
+        board_hash ^= self.player_to_move
+        return board_copy, board_hash
+
+    def evaluate(self, board, color, possible_moves):
+        # returns the utility value
+
+        """
+        planning:
+        what are the things we want to take into account for this?
+        - score of the game (my moves vs opp moves) ~ low impact (can sacrifice small amounts of pieces for a larger reward in the end)
+        - corners should be worth many points, but need to evaulate IF WE TAKE IT, how many pieces do we give up to the opponent.
+            - each corner worth maybe 5 points?
+        - how many moves can the opponent make vs my moves. (should be worth half points while evaling)
+        - edges should be worth ~ 2 points more than just a normal flip?
+        """
+
+        score = 0
+        # look at diff between points
+        score += self.score(board, color)
+
+        # check if we have a corner
+        for x in range(self.x_max):
+            for y in range(self.y_max):
+                if board[x][y] == color:
+                    score += 10
+                elif board[x][y] == self.opposite_color[color]:
+                    score -= 10
+
+        # check opponent moves
+        opp_moves = self.find_moves(board, self.opposite_color[color])
+        score += (len(possible_moves)-len(opp_moves))
+
+        return score
 
     def score(self, board, color):
         # returns the score of the board
@@ -715,3 +1186,333 @@ class GeminiBot:
                 nr += dr
                 nc += dc
         return flipped
+
+
+# claude's bot. lets see how good it is
+import time
+from operator import itemgetter
+
+FULL = 0xFFFFFFFFFFFFFFFF
+NOT0 = 0xFEFEFEFEFEFEFEFE      # clears column 0 (stops wrap-around after a shift)
+NOT7 = 0x7F7F7F7F7F7F7F7F      # clears column 7
+LEFT = ((1, NOT0), (8, FULL), (9, NOT0), (7, NOT7))    # shifts that raise the bit index
+RIGHT = ((1, NOT7), (8, FULL), (9, NOT7), (7, NOT0))   # shifts that lower the bit index
+CORNERS = 0x8100000000000081
+WALL_H = 0x8181818181818181
+WALL_V = 0xFF000000000000FF
+BORDER = WALL_H | WALL_V
+CORNER_GROUPS = (  # (corner, X-square, C-squares)
+    (1 << 0, 1 << 9, (1 << 1) | (1 << 8)),
+    (1 << 7, 1 << 14, (1 << 6) | (1 << 15)),
+    (1 << 56, 1 << 49, (1 << 48) | (1 << 57)),
+    (1 << 63, 1 << 54, (1 << 55) | (1 << 62)),
+)
+INF = 10 ** 9
+EXACT, LOWER, UPPER = 0, 1, 2
+
+
+def _build_posw():
+    w = {}
+    cs = {1, 6, 8, 15, 48, 55, 57, 62}
+    for i in range(64):
+        r, c = divmod(i, 8)
+        if i in (0, 7, 56, 63): v = 120
+        elif i in (9, 14, 49, 54): v = -50
+        elif i in cs: v = -20
+        elif r in (0, 7) or c in (0, 7): v = 6
+        else: v = 0
+        w[1 << i] = v
+    return w
+
+POSW = _build_posw()
+
+
+def _moves(P, O):
+    """Bitboard of legal moves for P (P = side to move, O = opponent)."""
+    empty = ~(P | O) & FULL
+    m = 0
+    for sh, mk in LEFT:
+        t = ((P << sh) & mk) & O
+        t |= ((t << sh) & mk) & O
+        t |= ((t << sh) & mk) & O
+        t |= ((t << sh) & mk) & O
+        t |= ((t << sh) & mk) & O
+        t |= ((t << sh) & mk) & O
+        m |= ((t << sh) & mk) & empty
+    for sh, mk in RIGHT:
+        t = ((P >> sh) & mk) & O
+        t |= ((t >> sh) & mk) & O
+        t |= ((t >> sh) & mk) & O
+        t |= ((t >> sh) & mk) & O
+        t |= ((t >> sh) & mk) & O
+        t |= ((t >> sh) & mk) & O
+        m |= ((t >> sh) & mk) & empty
+    return m
+
+
+def _flips(P, O, mv):
+    """Discs flipped if P plays the single-bit move mv."""
+    f = 0
+    for sh, mk in LEFT:
+        t, x = 0, (mv << sh) & mk
+        while x & O:
+            t |= x
+            x = (x << sh) & mk
+        if x & P:
+            f |= t
+    for sh, mk in RIGHT:
+        t, x = 0, (mv >> sh) & mk
+        while x & O:
+            t |= x
+            x = (x >> sh) & mk
+        if x & P:
+            f |= t
+    return f
+
+
+def _stable(P):
+    """Conservative stable discs: corner-anchored, propagated along all 4 axes."""
+    s = P & CORNERS
+    if not s:
+        return 0
+    while True:
+        h = ((s << 1) & NOT0) | ((s >> 1) & NOT7) | WALL_H
+        v = (s << 8) | (s >> 8) | WALL_V
+        d = ((s << 9) & NOT0) | ((s >> 9) & NOT7) | BORDER
+        a = ((s << 7) & NOT7) | ((s >> 7) & NOT0) | BORDER
+        ns = s | (P & h & v & d & a)
+        if ns == s:
+            return s
+        s = ns
+
+
+def _terminal(P, O):
+    d = P.bit_count() - O.bit_count()
+    if d > 0: return 100000 + d
+    if d < 0: return -100000 + d
+    return 0
+
+
+class ClaudeBot:
+    def __init__(self, time_limit=4.5):
+        self.time_limit = time_limit
+        self.tt = {}
+        self.tt_cap = 500_000
+        self.nodes = 0
+        self.deadline = 0.0
+        self.root_best = 0
+
+    # ---------- interface ----------
+    def best_strategy(self, board, color):
+        self.deadline = time.perf_counter() + self.time_limit
+        P, O = self._to_bits(board, color)
+        moves = _moves(P, O)
+        if not moves:
+            return None, 0
+        if (moves & (moves - 1)) == 0:
+            return self._to_move(moves), 0
+        if len(self.tt) > self.tt_cap:
+            self.tt.clear()
+
+        empties = 64 - (P | O).bit_count()
+        root = self._children(P, O, moves, 0, 0)
+        self.root_best = root[0][1]
+        for depth in range(1, empties + 1):   # depth == empties means exact solve
+            try:
+                self._root_search(P, O, depth, root)
+            except TimeoutError:
+                break
+        return self._to_move(self.root_best), 0
+
+    # ---------- conversions ----------
+    def _to_bits(self, board, color):
+        me, opp = ("@", "O") if color in ("#000000", "@") else ("O", "@")
+        P = O = 0
+        bit = 1
+        for r in range(8):
+            row = board[r]
+            for c in range(8):
+                ch = row[c]
+                if ch == me: P |= bit
+                elif ch == opp: O |= bit
+                bit <<= 1
+        return P, O
+
+    @staticmethod
+    def _to_move(b):
+        return divmod(b.bit_length() - 1, 8)
+
+    # ---------- search ----------
+    def _root_search(self, P, O, depth, root):
+        order = sorted(root, key=lambda t: t[1] != self.root_best)  # last best first
+        alpha, best = -INF, -INF
+        for i, (_, b, fl) in enumerate(order):
+            nP, nO = O & ~fl, P | b | fl
+            if i == 0:
+                v = -self._search(nP, nO, depth - 1, -INF, -alpha)
+            else:
+                v = -self._search(nP, nO, depth - 1, -alpha - 1, -alpha)
+                if v > alpha:
+                    v = -self._search(nP, nO, depth - 1, -INF, -v)
+            if v > best:
+                best = v
+                self.root_best = b
+            if v > alpha:
+                alpha = v
+
+    def _search(self, P, O, depth, alpha, beta):
+        self.nodes += 1
+        if not (self.nodes & 127) and time.perf_counter() > self.deadline:
+            raise TimeoutError
+        alpha0 = alpha
+        key = (P << 64) | O
+        hint = 0
+        entry = self.tt.get(key)
+        if entry is not None:
+            ed, ev, ef, hint = entry
+            if ed >= depth:
+                if ef == EXACT:
+                    return ev
+                if ef == LOWER:
+                    if ev > alpha: alpha = ev
+                elif ev < beta:
+                    beta = ev
+                if alpha >= beta:
+                    return ev
+
+        moves = _moves(P, O)
+        if not moves:
+            if not _moves(O, P):
+                return _terminal(P, O)
+            return -self._search(O, P, depth, -beta, -alpha)   # pass
+        if depth <= 0:
+            return self._evaluate(P, O, moves)
+
+        best, best_b, first = -INF, 0, True
+        for _, b, fl in self._children(P, O, moves, hint, depth):
+            nP, nO = O & ~fl, P | b | fl
+            if first:
+                v = -self._search(nP, nO, depth - 1, -beta, -alpha)
+                first = False
+            else:                                   # PVS: null window, re-search if it beats alpha
+                v = -self._search(nP, nO, depth - 1, -alpha - 1, -alpha)
+                if alpha < v < beta:
+                    v = -self._search(nP, nO, depth - 1, -beta, -v)
+            if v > best:
+                best, best_b = v, b
+            if v > alpha:
+                alpha = v
+            if alpha >= beta:
+                break
+
+        flag = UPPER if best <= alpha0 else (LOWER if best >= beta else EXACT)
+        self.tt[key] = (depth, best, flag, best_b)
+        return best
+
+    def _children(self, P, O, moves, hint, depth):
+        out = []
+        deep = depth >= 3
+        m = moves
+        while m:
+            b = m & -m
+            m ^= b
+            fl = _flips(P, O, b)
+            if b == hint:
+                pr = 1_000_000
+            else:
+                pr = POSW[b]
+                if deep:   # fastest-first: fewer replies for the opponent is better
+                    pr -= 8 * _moves(O & ~fl, P | b | fl).bit_count()
+            out.append((pr, b, fl))
+        out.sort(key=itemgetter(0), reverse=True)
+        return out
+
+    # ---------- evaluation (from the side to move's view) ----------
+    def _evaluate(self, P, O, my_moves):
+        occ = P | O
+        empties = 64 - occ.bit_count()
+        f = min(empties, 40) / 40
+        mp = my_moves.bit_count()
+        mo = _moves(O, P).bit_count()
+        score = 0.0
+
+        if mp + mo:
+            score += (2 + 5 * f) * 100 * (mp - mo) / (mp + mo)
+        score += 250 * ((P & CORNERS).bit_count() - (O & CORNERS).bit_count())
+
+        xc = 0
+        for corner, x, cs in CORNER_GROUPS:
+            if not (occ & corner):
+                xc += 90 * (((O & x) != 0) - ((P & x) != 0))
+                xc += 30 * ((O & cs).bit_count() - (P & cs).bit_count())
+        score += (0.3 + 0.7 * f) * xc
+
+        empty = ~occ & FULL
+        adj = (((empty << 1) & NOT0) | ((empty >> 1) & NOT7) | (empty << 8) | (empty >> 8)
+               | ((empty << 9) & NOT0) | ((empty >> 9) & NOT7)
+               | ((empty << 7) & NOT7) | ((empty >> 7) & NOT0))
+        fp, fo = (P & adj).bit_count(), (O & adj).bit_count()
+        if fp + fo:
+            score += (1 + 2 * f) * 100 * (fo - fp) / (fp + fo)
+
+        score += 40 * (_stable(P).bit_count() - _stable(O).bit_count())
+
+        if empties < 30:
+            dp, do = P.bit_count(), O.bit_count()
+            score += (30 - empties) * 0.25 * 100 * (dp - do) / (dp + do)
+        return int(score)
+
+
+# ---------- sanity test: bitboards vs a plain reference ----------
+def _ref_flips(board, r, c, me):
+    opp = "O" if me == "@" else "@"
+    out = []
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            if dr == dc == 0:
+                continue
+            run, nr, nc = [], r + dr, c + dc
+            while 0 <= nr < 8 and 0 <= nc < 8 and board[nr][nc] == opp:
+                run.append((nr, nc)); nr += dr; nc += dc
+            if run and 0 <= nr < 8 and 0 <= nc < 8 and board[nr][nc] == me:
+                out += run
+    return out
+
+
+def _squares(bb):
+    return {divmod(i, 8) for i in range(64) if bb >> i & 1}
+
+
+def selftest(games=10):
+    import random
+    bot = ClaudeBot(time_limit=0.05)
+    for _ in range(games):
+        board = [["."] * 8 for _ in range(8)]
+        board[3][3] = board[4][4] = "O"
+        board[3][4] = board[4][3] = "@"
+        me, passes = "@", 0
+        while passes < 2:
+            opp = "O" if me == "@" else "@"
+            ref = {}
+            for r in range(8):
+                for c in range(8):
+                    if board[r][c] == ".":
+                        fl = _ref_flips(board, r, c, me)
+                        if fl:
+                            ref[(r, c)] = set(fl)
+            P, O = bot._to_bits(board, me)
+            assert _squares(_moves(P, O)) == set(ref), "move generation mismatch"
+            for (r, c), fl in ref.items():
+                assert _squares(_flips(P, O, 1 << (r * 8 + c))) == fl, "flip mismatch"
+            if not ref:
+                passes += 1; me = opp
+                continue
+            passes = 0
+            if random.random() < 0.15:
+                assert bot.best_strategy(board, me)[0] in ref, "illegal move returned"
+            r, c = random.choice(list(ref))
+            for fr, fc in ref[(r, c)]:
+                board[fr][fc] = me
+            board[r][c] = me
+            me = opp
+    print("selftest passed")
