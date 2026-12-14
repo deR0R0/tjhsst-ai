@@ -13,7 +13,7 @@ WIN_BONUS = 10      # winning is worth this many extra discs
 BENCH_EVERY = 5     # benchmark every N generations
 BENCH_SEEDS = range(5)
 STATE_FILE = "v3_training.json"
-WORKERS = max(1, (os.cpu_count() or 2) - 1)
+WORKERS = int(os.environ.get("SLURM_CPUS_PER_TASK", max(1, (os.cpu_count() or 2) - 1)))
 
 KEYS = ["eval_score_amount", "eval_score_evolve_amount", "eval_corner_amount",
         "eval_diff_moves_amount", "eval_edge_amount", "eval_corner_diag_amount"]
